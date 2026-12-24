@@ -71,6 +71,32 @@ export type BallGroup = 'solids' | 'stripes';
 
 export type GameMode = 'pvp' | 'ai' | 'online';
 
+export type GameVariant = '8ball' | '9ball' | '10ball' | 'den' | 'card';
+
+export type PlayerId = 1 | 2 | 3 | 4;
+
+export interface DenConfig {
+  playerCount: 2 | 3 | 4;
+  ballCount: 9 | 10 | 15;
+  scoreMap: Record<number, number>;
+  foulPenalty: number;
+  playerNames?: string[];
+}
+
+export interface CardPoolConfig {
+  playerCount: 2 | 3 | 4;
+  cardsPerPlayer: number;
+  playerNames?: string[];
+}
+
+export interface PlayerStanding {
+  id: PlayerId;
+  name: string;
+  score?: number;
+  cardsLeft?: number;
+  cards?: number[];
+}
+
 export type AIDifficulty = 'easy' | 'medium' | 'hard';
 
 export type CueSkinId = 'classic' | 'carbon' | 'royal' | 'neon';
@@ -97,11 +123,13 @@ export type GamePhase =
   | 'GAME_OVER';
 
 export interface PlayerState {
-  id: 1 | 2;
+  id: PlayerId;
   name: string;
   group: BallGroup | null;
   elo?: number;
   cueSkin?: CueSkinId;
+  score?: number;
+  cards?: number[];
 }
 
 export interface ShotEvents {
@@ -110,29 +138,38 @@ export interface ShotEvents {
   railHitsAfterContact: number;
   cuePocketed: boolean;
   eightPocketId?: string | null;
+  pocketedByPocket?: Record<number, string>;
   jumpedOffTable?: boolean;
 }
 
 export interface GameState {
   mode: GameMode;
+  variant: GameVariant;
+  playerCount: number;
   aiDifficulty: AIDifficulty;
   tableModel: TableModelId;
   isAiTurn: boolean;
   callPocket8: boolean;
   calledPocketId: string | null;
   turnTimeLeft: number | null;
-  currentPlayer: 1 | 2;
+  currentPlayer: PlayerId;
   players: {
     1: PlayerState;
     2: PlayerState;
+    3?: PlayerState;
+    4?: PlayerState;
   };
+  denConfig?: DenConfig;
+  cardConfig?: CardPoolConfig;
+  lastScoreDelta?: string | null;
+  finalStandings?: PlayerStanding[];
   tableOpen: boolean;
   isBreakShot: boolean;
   kitchenOnly: boolean;
   phase: GamePhase;
   statusText: string;
   foulText: string | null;
-  winner: 1 | 2 | null;
+  winner: PlayerId | null;
   winReason: string;
 }
 

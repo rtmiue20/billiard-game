@@ -15,7 +15,7 @@ import {
   type TableModelSpec,
 } from './constants';
 import { dist } from './math';
-import type { Ball, CushionSegment, Pocket, TableModelId, Vec2 } from './types';
+import type { Ball, CushionSegment, GameVariant, Pocket, TableModelId, Vec2 } from './types';
 
 export function getTableModelSpec(modelId: TableModelId = 'aplus'): TableModelSpec {
   return TABLE_MODELS[modelId] ?? TABLE_MODELS.aplus;
@@ -152,6 +152,83 @@ export function createRackBalls(rng: () => number = Math.random): Ball[] {
   }
 
   return balls;
+}
+
+export function createNineBallRack(rng: () => number = Math.random): Ball[] {
+  const balls: Ball[] = [makeBall(0, HEAD_STRING_X - 50, TABLE_CENTER_Y)];
+  const middlePool = shuffle([2, 3, 4, 5, 6, 7, 8], rng);
+  const rowDx = BALL_RADIUS * Math.sqrt(3) + 0.25;
+  const colDy = BALL_RADIUS * 2 + 0.25;
+  const counts = [1, 2, 3, 2, 1];
+
+  for (let row = 0; row < counts.length; row++) {
+    const count = counts[row];
+    const x = FOOT_SPOT_X + row * rowDx;
+    const startY = TABLE_CENTER_Y - ((count - 1) * colDy) * 0.5;
+    for (let col = 0; col < count; col++) {
+      const y = startY + col * colDy;
+      let id: number;
+      if (row === 0 && col === 0) id = 1;
+      else if (row === 2 && col === 1) id = 9;
+      else id = middlePool.pop()!;
+      balls.push(makeBall(id, x, y));
+    }
+  }
+  return balls;
+}
+
+export function createTenBallRack(rng: () => number = Math.random): Ball[] {
+  const balls: Ball[] = [makeBall(0, HEAD_STRING_X - 50, TABLE_CENTER_Y)];
+  const pool = shuffle([2, 3, 4, 5, 6, 7, 8, 9], rng);
+  const rowDx = BALL_RADIUS * Math.sqrt(3) + 0.25;
+  const colDy = BALL_RADIUS * 2 + 0.25;
+
+  for (let row = 0; row < 4; row++) {
+    const x = FOOT_SPOT_X + row * rowDx;
+    const startY = TABLE_CENTER_Y - row * (colDy * 0.5);
+    for (let col = 0; col <= row; col++) {
+      const y = startY + col * colDy;
+      let id: number;
+      if (row === 0 && col === 0) id = 1;
+      else if (row === 2 && col === 1) id = 10;
+      else id = pool.pop()!;
+      balls.push(makeBall(id, x, y));
+    }
+  }
+  return balls;
+}
+
+export function createRackForVariant(
+  variant: GameVariant,
+  opts?: { denBallCount?: 9 | 10 | 15; rng?: () => number }
+): Ball[] {
+  const rng = opts?.rng ?? Math.random;
+  if (variant === '9ball') return createNineBallRack(rng);
+  if (variant === '10ball') return createTenBallRack(rng);
+  if (variant === 'den') {
+    const count = opts?.denBallCount ?? 9;
+    if (count === 9) return createNineBallRack(rng);
+    if (count === 10) return createTenBallRack(rng);
+  }
+  return createRackBalls(rng);
+}
+
+export function dealSecretCards(
+  playerCount: number,
+  cardsPerPlayer: number,
+  rng: () => number = Math.random
+): Record<number, number[]> {
+  const safeCount = Math.max(2, Math.min(4, Math.floor(playerCount)));
+  const maxPerPlayer = Math.floor(15 / safeCount);
+  const perPlayer = Math.max(1, Math.min(maxPerPlayer, Math.floor(cardsPerPlayer)));
+  const deck = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], rng);
+  const dealt: Record<number, number[]> = {};
+  for (let p = 1; p <= safeCount; p++) {
+    dealt[p] = deck
+      .splice(0, perPlayer)
+      .sort((a, b) => a - b);
+  }
+  return dealt;
 }
 
 export function isValidCuePlacement(

@@ -1,4 +1,4 @@
-import type { CueSkinId, CueType, TableModelId, TableThemeId } from './types';
+import type { CueSkinId, CueType, GameVariant, TableModelId, TableThemeId } from './types';
 
 export const CANVAS_WIDTH = 1200;
 export const CANVAS_HEIGHT = 660;
@@ -434,4 +434,135 @@ export const TABLE_MODELS: Record<TableModelId, TableModelSpec> = {
     pocketPlateStops: ['#141008', '#523b16', '#f2cf7e', '#6e4e18'],
     plateAccent: '#fbbf24',
   },
+};
+
+export interface VariantInfo {
+  id: GameVariant;
+  name: string;
+  shortName: string;
+  badge: string;
+  icon: string;
+  desc: string;
+  accent: string;
+  supportsAi: boolean;
+  supportsOnline: boolean;
+}
+
+export const VARIANT_ORDER: GameVariant[] = [
+  '8ball',
+  '9ball',
+  '10ball',
+  'den',
+  'card',
+];
+
+export const VARIANT_INFO: Record<GameVariant, VariantInfo> = {
+  '8ball': {
+    id: '8ball',
+    name: '8-Ball Pool',
+    shortName: '8-Bi',
+    badge: '2P • AI • Online ELO',
+    icon: '🎱',
+    desc: 'Kinh điển Bi Trơn (1–7) vs Bi Sọc (9–15), chốt bi số 8 để chiến thắng.',
+    accent: '#10b981',
+    supportsAi: true,
+    supportsOnline: true,
+  },
+  '9ball': {
+    id: '9ball',
+    name: '9-Ball Pro',
+    shortName: '9-Bi',
+    badge: 'Thứ tự 1 → 9',
+    icon: '🟡',
+    desc: 'Bắt buộc chạm bi số nhỏ nhất trước. Đưa bi số 9 vào lỗ hợp lệ để thắng ngay!',
+    accent: '#eab308',
+    supportsAi: true,
+    supportsOnline: false,
+  },
+  '10ball': {
+    id: '10ball',
+    name: '10-Ball Call-Shot',
+    shortName: '10-Bi',
+    badge: 'Chỉ lỗ bi 10',
+    icon: '🔵',
+    desc: 'Chuẩn thi đấu quốc tế: đánh đúng thứ tự 1 → 10 và chỉ lỗ khi chốt bi số 10.',
+    accent: '#38bdf8',
+    supportsAi: true,
+    supportsOnline: false,
+  },
+  den: {
+    id: 'den',
+    name: 'Đánh Đền (3 Người)',
+    shortName: 'Đánh Đền',
+    badge: 'Tự nhập bộ bi điểm',
+    icon: '🔥',
+    desc: '2–4 người luân phiên theo thứ tự số bi. Tự do nhập điểm cho từng bi (VD: 3→1đ, 6→2đ, 9→3đ).',
+    accent: '#f97316',
+    supportsAi: false,
+    supportsOnline: false,
+  },
+  card: {
+    id: 'card',
+    name: 'Đánh Lá Bài',
+    shortName: 'Lá Bài',
+    badge: 'Bài bí mật • 2–4P',
+    icon: '🃏',
+    desc: 'Chia bài bí mật (A–15) cho mỗi người. Ai dọn sạch toàn bộ bi tương ứng trên tay trước sẽ thắng!',
+    accent: '#c084fc',
+    supportsAi: false,
+    supportsOnline: false,
+  },
+};
+
+export const DEFAULT_DEN_SCORE_MAP: Record<number, number> = {
+  3: 1,
+  6: 2,
+  9: 3,
+};
+
+export const DEN_PRESETS: {
+  id: string;
+  label: string;
+  ballCount: 9 | 10 | 15;
+  scoreMap: Record<number, number>;
+}[] = [
+  {
+    id: '369',
+    label: '3-6-9 chuẩn quán',
+    ballCount: 9,
+    scoreMap: { 3: 1, 6: 2, 9: 3 },
+  },
+  {
+    id: '5810',
+    label: '5-8-10 (10 bi)',
+    ballCount: 10,
+    scoreMap: { 5: 1, 8: 2, 10: 3 },
+  },
+  {
+    id: 'all1',
+    label: 'Mỗi bi 1đ (9 bi)',
+    ballCount: 9,
+    scoreMap: { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1, 7: 1, 8: 1, 9: 2 },
+  },
+];
+
+export const CARD_LABELS: Record<
+  number,
+  { rank: string; suit: string; red: boolean }
+> = {
+  1: { rank: 'A', suit: '♠', red: false },
+  2: { rank: '2', suit: '♥', red: true },
+  3: { rank: '3', suit: '♣', red: false },
+  4: { rank: '4', suit: '♦', red: true },
+  5: { rank: '5', suit: '♠', red: false },
+  6: { rank: '6', suit: '♥', red: true },
+  7: { rank: '7', suit: '♣', red: false },
+  8: { rank: '8', suit: '♦', red: true },
+  9: { rank: '9', suit: '♠', red: false },
+  10: { rank: '10', suit: '♦', red: true },
+  11: { rank: 'J', suit: '♣', red: false },
+  12: { rank: 'Q', suit: '♥', red: true },
+  13: { rank: 'K', suit: '♠', red: false },
+  14: { rank: 'JK', suit: '★', red: true },
+  15: { rank: 'A+', suit: '★', red: true },
 };

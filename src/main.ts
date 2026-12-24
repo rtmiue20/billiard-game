@@ -1,30 +1,37 @@
 import './style.css';
 import {
   BALL_COLORS,
+  CARD_LABELS,
   CUE_SKINS,
   CUE_TYPE_SPECS,
+  DEFAULT_DEN_SCORE_MAP,
+  DEN_PRESETS,
   QUICK_CHAT_PHRASES,
   TABLE_MODEL_ORDER,
   TABLE_MODELS,
   TABLE_THEMES,
   TURN_TIME_SECONDS,
+  VARIANT_INFO,
+  VARIANT_ORDER,
 } from './constants';
 import { PoolGame } from './game';
 import { clamp } from './math';
 import { PoolNetworkClient } from './network';
 import { computeSquirtAngle } from './physics';
 import { ProfileManager } from './profile';
-import { getGroupLabel, getRemainingGroupBalls } from './rules';
+import { getGroupLabel, getPlayerRemainingCards, getRemainingGroupBalls } from './rules';
 import type {
   AIDifficulty,
   Ball,
-  BallGroup,
   CueSkinId,
   CueSpin,
   CueType,
+  DenConfig,
   EloResultPayload,
   GameState,
+  GameVariant,
   LeaderboardEntry,
+  PlayerId,
   ServerWsMessage,
   TableModelId,
   TableThemeId,
@@ -42,57 +49,34 @@ winRef.__billiardCleanup?.();
 
 const profileMgr = new ProfileManager();
 
-// Core HUD elements
+// Screens & Toast
 const toastContainer = requireEl<HTMLDivElement>('toast-container');
-const canvas = requireEl<HTMLCanvasElement>('pool-canvas');
-const p1Card = requireEl<HTMLDivElement>('player-1-card');
-const p2Card = requireEl<HTMLDivElement>('player-2-card');
-const p1Avatar = requireEl<HTMLDivElement>('p1-avatar');
-const p2Avatar = requireEl<HTMLDivElement>('p2-avatar');
-const p1NameEl = requireEl<HTMLSpanElement>('p1-name');
-const p2NameEl = requireEl<HTMLSpanElement>('p2-name');
-const p1EloEl = requireEl<HTMLSpanElement>('p1-elo');
-const p2EloEl = requireEl<HTMLSpanElement>('p2-elo');
-const p1GroupEl = requireEl<HTMLSpanElement>('p1-group');
-const p2GroupEl = requireEl<HTMLSpanElement>('p2-group');
-const p1BallsEl = requireEl<HTMLDivElement>('p1-balls');
-const p2BallsEl = requireEl<HTMLDivElement>('p2-balls');
-const p1TimerBar = requireEl<HTMLDivElement>('p1-timer-bar');
-const p2TimerBar = requireEl<HTMLDivElement>('p2-timer-bar');
-const p1ChatBubble = requireEl<HTMLDivElement>('p1-chat-bubble');
-const p2ChatBubble = requireEl<HTMLDivElement>('p2-chat-bubble');
+const lobbyScreen = requireEl<HTMLDivElement>('lobby-screen');
+const gameScreen = requireEl<HTMLDivElement>('game-screen');
 
+// Lobby elements
+const lobbyProfileSummary = requireEl<HTMLElement>('lobby-profile-summary');
+const lobbyCoinBadge = requireEl<HTMLSpanElement>('lobby-coin-badge');
+const lobbyTableName = requireEl<HTMLElement>('lobby-table-name');
+const lobbyBtnOnline = requireEl<HTMLButtonElement>('lobby-btn-online');
+const lobbyBtnShop = requireEl<HTMLButtonElement>('lobby-btn-shop');
+const lobbyBtnLeaderboard = requireEl<HTMLButtonElement>('lobby-btn-leaderboard');
+const lobbyBtnTable = requireEl<HTMLButtonElement>('lobby-btn-table');
+const lobbyCardsGrid = requireEl<HTMLDivElement>('lobby-cards-grid');
+
+// Minimalist In-Game Topbar
+const btnBackLobby = requireEl<HTMLButtonElement>('btn-back-lobby');
+const variantPill = requireEl<HTMLSpanElement>('variant-pill');
+const playersStrip = requireEl<HTMLDivElement>('players-strip');
 const statusBannerText = requireEl<HTMLSpanElement>('status-banner-text');
 const foulBanner = requireEl<HTMLDivElement>('foul-banner');
 const timerBadge = requireEl<HTMLSpanElement>('timer-badge');
-const coinBadge = requireEl<HTMLSpanElement>('coin-badge');
-
-const selectMode = requireEl<HTMLSelectElement>('select-mode');
-const modeDropdown = requireEl<HTMLDivElement>('mode-dropdown');
-const btnModeTrigger = requireEl<HTMLButtonElement>('btn-mode-trigger');
-const modeTriggerIcon = requireEl<HTMLSpanElement>('mode-trigger-icon');
-const modeTriggerLabel = requireEl<HTMLSpanElement>('mode-trigger-label');
-const modeMenu = requireEl<HTMLDivElement>('mode-menu');
-
-const btnOnline = requireEl<HTMLButtonElement>('btn-online');
-const btnShop = requireEl<HTMLButtonElement>('btn-shop');
-const btnLeaderboard = requireEl<HTMLButtonElement>('btn-leaderboard');
-const btnNewGame = requireEl<HTMLButtonElement>('btn-new-game');
-const btnCallPocket = requireEl<HTMLButtonElement>('btn-call-pocket');
-const callPocketText = requireEl<HTMLSpanElement>('call-pocket-text');
-const tableModelDropdown = requireEl<HTMLDivElement>('table-model-dropdown');
-const btnTableModelTrigger = requireEl<HTMLButtonElement>('btn-table-model-trigger');
-const tableModelTriggerLabel = requireEl<HTMLElement>('table-model-trigger-label');
-const tableModelMenu = requireEl<HTMLDivElement>('table-model-menu');
-const onlineRoomTableHint = requireEl<HTMLDivElement>('online-room-table-hint');
-const btnMute = requireEl<HTMLButtonElement>('btn-mute');
-const muteText = requireEl<HTMLSpanElement>('mute-text');
-const btnRules = requireEl<HTMLButtonElement>('btn-rules');
-const btnFullscreen = requireEl<HTMLButtonElement>('btn-fullscreen');
-const btnLeaveOnline = requireEl<HTMLButtonElement>('btn-leave-online');
+const btnViewCards = requireEl<HTMLButtonElement>('btn-view-cards');
+const btnSettings = requireEl<HTMLButtonElement>('btn-settings');
 const quickChatBar = requireEl<HTMLDivElement>('quick-chat-bar');
 
-// Sidebar elements
+// Canvas & 4 essential controls
+const canvas = requireEl<HTMLCanvasElement>('pool-canvas');
 const controlSidebar = document.querySelector<HTMLElement>('.control-sidebar');
 const btnCuePlay = requireEl<HTMLButtonElement>('btn-cue-play');
 const btnCueBreak = requireEl<HTMLButtonElement>('btn-cue-break');
@@ -103,6 +87,7 @@ const spinLabel = requireEl<HTMLDivElement>('spin-label');
 const btnOpenSpin = requireEl<HTMLButtonElement>('btn-open-spin');
 const btnResetSpin = requireEl<HTMLButtonElement>('btn-reset-spin');
 
+const spinModalBackdrop = requireEl<HTMLDivElement>('spin-modal-backdrop');
 const spinPopover = requireEl<HTMLDivElement>('spin-popover');
 const btnCloseSpinPopover = requireEl<HTMLButtonElement>('btn-close-spin-popover');
 const btnBigResetSpin = requireEl<HTMLButtonElement>('btn-big-reset-spin');
@@ -117,12 +102,42 @@ const powerTrack = requireEl<HTMLDivElement>('power-track');
 const powerFill = requireEl<HTMLDivElement>('power-fill');
 const powerThumb = requireEl<HTMLDivElement>('power-cue-thumb');
 const powerValue = requireEl<HTMLDivElement>('power-value');
+
 const fineAimSlider = requireEl<HTMLDivElement>('fine-aim-slider');
 const fineAimTicks = requireEl<HTMLDivElement>('fine-aim-ticks');
 const fineAimThumb = requireEl<HTMLDivElement>('fine-aim-thumb');
 const fineAimDelta = requireEl<HTMLSpanElement>('fine-aim-delta');
 
-// Modals
+// Variant Setup Modal
+const variantSetupModal = requireEl<HTMLDivElement>('variant-setup-modal');
+const setupTitle = requireEl<HTMLHeadingElement>('setup-title');
+const setupDesc = requireEl<HTMLParagraphElement>('setup-desc');
+const setupBody = requireEl<HTMLDivElement>('setup-body');
+const btnStartVariant = requireEl<HTMLButtonElement>('btn-start-variant');
+
+// Unified Settings Modal
+const settingsModal = requireEl<HTMLDivElement>('settings-modal');
+const settingsTableGrid = requireEl<HTMLDivElement>('settings-table-grid');
+const btnCallPocket = requireEl<HTMLButtonElement>('btn-call-pocket');
+const callPocketText = requireEl<HTMLSpanElement>('call-pocket-text');
+const btnMute = requireEl<HTMLButtonElement>('btn-mute');
+const muteText = requireEl<HTMLSpanElement>('mute-text');
+const btnFullscreen = requireEl<HTMLButtonElement>('btn-fullscreen');
+const btnShop = requireEl<HTMLButtonElement>('btn-shop');
+const coinBadge = requireEl<HTMLSpanElement>('coin-badge');
+const btnLeaderboard = requireEl<HTMLButtonElement>('btn-leaderboard');
+const btnRules = requireEl<HTMLButtonElement>('btn-rules');
+const btnOnline = requireEl<HTMLButtonElement>('btn-online');
+const btnNewGame = requireEl<HTMLButtonElement>('btn-new-game');
+const btnSettingsLobby = requireEl<HTMLButtonElement>('btn-settings-lobby');
+const btnLeaveOnline = requireEl<HTMLButtonElement>('btn-leave-online');
+
+// Secret Cards Modal
+const cardsModal = requireEl<HTMLDivElement>('cards-modal');
+const cardsModalTitle = requireEl<HTMLHeadingElement>('cards-modal-title');
+const cardsModalBody = requireEl<HTMLDivElement>('cards-modal-body');
+
+// Other Modals
 const onlineModal = requireEl<HTMLDivElement>('online-modal');
 const shopModal = requireEl<HTMLDivElement>('shop-modal');
 const leaderboardModal = requireEl<HTMLDivElement>('leaderboard-modal');
@@ -133,6 +148,7 @@ const gameOverModal = requireEl<HTMLDivElement>('gameover-modal');
 const onlineNameInput = requireEl<HTMLInputElement>('online-name-input');
 const onlineEloDisplay = requireEl<HTMLSpanElement>('online-elo-display');
 const onlineCountDisplay = requireEl<HTMLSpanElement>('online-count-display');
+const onlineRoomTableHint = requireEl<HTMLDivElement>('online-room-table-hint');
 const btnQuickMatch = requireEl<HTMLButtonElement>('btn-quick-match');
 const btnCancelQueue = requireEl<HTMLButtonElement>('btn-cancel-queue');
 const btnCreateRoom = requireEl<HTMLButtonElement>('btn-create-room');
@@ -161,8 +177,10 @@ const recentMatchesList = requireEl<HTMLUListElement>('recent-matches-list');
 // Game Over modal controls
 const gameOverTitle = requireEl<HTMLHeadingElement>('gameover-title');
 const gameOverReason = requireEl<HTMLParagraphElement>('gameover-reason');
+const gameOverStandings = requireEl<HTMLDivElement>('gameover-standings');
 const gameOverReward = requireEl<HTMLDivElement>('gameover-reward');
 const btnPlayAgain = requireEl<HTMLButtonElement>('btn-play-again');
+const btnGameOverLobby = requireEl<HTMLButtonElement>('btn-gameover-lobby');
 const btnRematchOnline = requireEl<HTMLButtonElement>('btn-rematch-online');
 const btnExitGameOver = requireEl<HTMLButtonElement>('btn-exit-gameover');
 
@@ -173,7 +191,19 @@ let lastPower = 0;
 let prevFoulText: string | null = null;
 let prevTableOpen = true;
 let lastRewardBanner = '';
-let chatBubbleTimers: Record<1 | 2, number | null> = { 1: null, 2: null };
+let chatBubbleTimers: Record<number, number | null> = {};
+
+// Setup Draft State
+let setupVariant: GameVariant = '8ball';
+let setupOpponent: 'pvp' | 'ai-easy' | 'ai-medium' | 'ai-hard' = 'pvp';
+let denDraftPlayerCount: 2 | 3 | 4 = 3;
+let denDraftBallCount: 9 | 10 | 15 = 9;
+let denDraftFoulPenalty = 1;
+let denDraftRows: { ball: number; pts: number }[] = Object.entries(DEFAULT_DEN_SCORE_MAP).map(
+  ([b, p]) => ({ ball: Number(b), pts: Number(p) })
+);
+let cardDraftPlayerCount: 2 | 3 | 4 = 3;
+let cardDraftPerPlayer = 4;
 
 // Shop filter & sort state
 type ShopFilter = 'all' | 'owned' | 'locked';
@@ -251,14 +281,32 @@ function showToast(
   window.setTimeout(dismiss, durationMs);
 }
 
-// ================= Helpers =================
+// ================= Modal & Screen Helpers =================
+
+function syncInputLock(): void {
+  if (!gameReady) return;
+  const anyOverlayOpen =
+    !spinModalBackdrop.classList.contains('hidden') ||
+    !variantSetupModal.classList.contains('hidden') ||
+    !settingsModal.classList.contains('hidden') ||
+    !cardsModal.classList.contains('hidden') ||
+    !onlineModal.classList.contains('hidden') ||
+    !shopModal.classList.contains('hidden') ||
+    !leaderboardModal.classList.contains('hidden') ||
+    !rulesModal.classList.contains('hidden') ||
+    !gameOverModal.classList.contains('hidden') ||
+    !lobbyScreen.classList.contains('hidden');
+  game.setInputLocked(anyOverlayOpen);
+}
 
 function showModal(modal: HTMLElement): void {
   modal.classList.remove('hidden');
+  syncInputLock();
 }
 
 function hideModal(modal: HTMLElement): void {
   modal.classList.add('hidden');
+  syncInputLock();
 }
 
 function showFeedback(el: HTMLElement, text: string, isError = false): void {
@@ -267,90 +315,359 @@ function showFeedback(el: HTMLElement, text: string, isError = false): void {
   el.classList.remove('hidden');
 }
 
-function refreshCoinBadges(): void {
-  const coins = profileMgr.getProfile().coins;
-  coinBadge.textContent = String(coins);
-  shopCoinsEl.textContent = String(coins);
+function refreshProfileDisplays(): void {
+  const prof = profileMgr.getProfile();
+  const tableSpec = TABLE_MODELS[prof.equippedTableModel] ?? TABLE_MODELS.aplus;
+  coinBadge.textContent = String(prof.coins);
+  lobbyCoinBadge.textContent = String(prof.coins);
+  shopCoinsEl.textContent = String(prof.coins);
+  lobbyProfileSummary.textContent = `${prof.name} • ${prof.elo} ELO • 💰 ${prof.coins} Xu`;
+  lobbyTableName.textContent = `${tableSpec.shortName} ${tableSpec.pocketInches}`;
+  onlineRoomTableHint.innerHTML = `Bàn thi đấu của bạn: <strong>${tableSpec.name} (${tableSpec.pocketInches})</strong>`;
 }
 
-function syncModeDropdownUI(value: string): void {
-  selectMode.value = value;
-  const options = modeMenu.querySelectorAll<HTMLButtonElement>('.mode-option');
-  options.forEach((opt) => {
-    const active = opt.dataset.value === value;
-    opt.classList.toggle('active', active);
-    if (active) {
-      modeTriggerIcon.textContent = opt.dataset.icon ?? '👥';
-      const strong = opt.querySelector('strong');
-      modeTriggerLabel.textContent = strong?.textContent ?? value;
+function showLobbyScreen(): void {
+  closeSpinPopover();
+  hideModal(settingsModal);
+  hideModal(gameOverModal);
+  hideModal(cardsModal);
+  gameScreen.classList.add('hidden');
+  lobbyScreen.classList.remove('hidden');
+  refreshProfileDisplays();
+  syncInputLock();
+}
+
+function showGameScreen(): void {
+  lobbyScreen.classList.add('hidden');
+  gameScreen.classList.remove('hidden');
+  hideModal(variantSetupModal);
+  syncInputLock();
+  window.requestAnimationFrame(() => syncPowerBar(lastPower));
+}
+
+// ================= Lobby Cards =================
+
+function buildLobbyCards(): void {
+  lobbyCardsGrid.innerHTML = '';
+  for (const variantId of VARIANT_ORDER) {
+    const info = VARIANT_INFO[variantId];
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'mode-card';
+    card.style.setProperty('--mode-accent', info.accent);
+    card.innerHTML = `
+      <div class="mode-card-top">
+        <span class="mode-card-icon">${info.icon}</span>
+        <span class="mode-card-badge">${info.badge}</span>
+      </div>
+      <div class="mode-card-body">
+        <h3>${info.name}</h3>
+        <p>${info.desc}</p>
+      </div>
+      <div class="mode-card-cta">Chọn chế độ →</div>
+    `;
+    card.addEventListener('click', () => openVariantSetup(variantId));
+    lobbyCardsGrid.appendChild(card);
+  }
+}
+
+function openVariantSetup(variantId: GameVariant): void {
+  setupVariant = variantId;
+  const info = VARIANT_INFO[variantId];
+  setupTitle.textContent = `${info.icon} ${info.name}`;
+  setupDesc.textContent = info.desc;
+  btnStartVariant.textContent =
+    variantId === 'card'
+      ? '🃏 Chia Bài & Bắt Đầu'
+      : variantId === 'den'
+        ? '🔥 Vào Bàn Đánh Đền'
+        : '▶ Vào Bàn Ngay';
+  renderSetupBody();
+  showModal(variantSetupModal);
+}
+
+function renderSetupBody(): void {
+  setupBody.innerHTML = '';
+
+  if (setupVariant === '8ball' || setupVariant === '9ball' || setupVariant === '10ball') {
+    const label = document.createElement('div');
+    label.className = 'setup-label';
+    label.textContent = 'Chọn đối thủ';
+    setupBody.appendChild(label);
+
+    const grid = document.createElement('div');
+    grid.className = 'setup-choice-grid';
+    const options: { key: typeof setupOpponent; icon: string; title: string; sub: string }[] = [
+      { key: 'pvp', icon: '👥', title: '2 Người Offline', sub: 'Chơi chung 1 máy' },
+      { key: 'ai-easy', icon: '🤖', title: 'Đấu Máy: Dễ', sub: 'Thư giãn • +40 Xu' },
+      { key: 'ai-medium', icon: '🎯', title: 'Đấu Máy: Vừa', sub: 'Biết nhảy bi • +75 Xu' },
+      { key: 'ai-hard', icon: '🔥', title: 'Đấu Máy: Khó', sub: 'Cao thủ • +120 Xu' },
+    ];
+    for (const opt of options) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `setup-choice-btn${setupOpponent === opt.key ? ' active' : ''}`;
+      btn.innerHTML = `<span>${opt.icon}</span><div><strong>${opt.title}</strong><small>${opt.sub}</small></div>`;
+      btn.addEventListener('click', () => {
+        setupOpponent = opt.key;
+        renderSetupBody();
+      });
+      grid.appendChild(btn);
     }
+    setupBody.appendChild(grid);
+
+    if (setupVariant === '8ball') {
+      const onlineBtn = document.createElement('button');
+      onlineBtn.type = 'button';
+      onlineBtn.className = 'hud-btn online-btn full';
+      onlineBtn.style.marginTop = '10px';
+      onlineBtn.textContent = '🌐 Hoặc đấu Online PvP (Tính ELO)';
+      onlineBtn.addEventListener('click', () => {
+        hideModal(variantSetupModal);
+        void openOnlineLobby();
+      });
+      setupBody.appendChild(onlineBtn);
+    }
+    return;
+  }
+
+  if (setupVariant === 'den') {
+    // Player count selector
+    const pLabel = document.createElement('div');
+    pLabel.className = 'setup-label';
+    pLabel.textContent = 'Số người chơi';
+    const pRow = document.createElement('div');
+    pRow.className = 'pill-group';
+    ([2, 3, 4] as const).forEach((cnt) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `sort-pill${denDraftPlayerCount === cnt ? ' active' : ''}`;
+      b.textContent = `${cnt} Người`;
+      b.addEventListener('click', () => {
+        denDraftPlayerCount = cnt;
+        renderSetupBody();
+      });
+      pRow.appendChild(b);
+    });
+
+    // Ball count selector
+    const bLabel = document.createElement('div');
+    bLabel.className = 'setup-label';
+    bLabel.textContent = 'Số bi trên bàn';
+    const bRow = document.createElement('div');
+    bRow.className = 'pill-group';
+    ([9, 10, 15] as const).forEach((cnt) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `sort-pill${denDraftBallCount === cnt ? ' active' : ''}`;
+      b.textContent = `${cnt} bi`;
+      b.addEventListener('click', () => {
+        denDraftBallCount = cnt;
+        denDraftRows = denDraftRows.map((r) => ({
+          ball: clamp(r.ball, 1, cnt),
+          pts: r.pts,
+        }));
+        renderSetupBody();
+      });
+      bRow.appendChild(b);
+    });
+
+    // Preset pills
+    const preLabel = document.createElement('div');
+    preLabel.className = 'setup-label';
+    preLabel.textContent = 'Mẫu điểm nhanh';
+    const preRow = document.createElement('div');
+    preRow.className = 'pill-group';
+    DEN_PRESETS.forEach((preset) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sort-pill';
+      b.textContent = preset.label;
+      b.addEventListener('click', () => {
+        denDraftBallCount = preset.ballCount;
+        denDraftRows = Object.entries(preset.scoreMap).map(([ball, pts]) => ({
+          ball: Number(ball),
+          pts: Number(pts),
+        }));
+        renderSetupBody();
+      });
+      preRow.appendChild(b);
+    });
+
+    // Custom scoring rows
+    const rLabel = document.createElement('div');
+    rLabel.className = 'setup-label';
+    rLabel.textContent = 'Tự nhập bộ bi ăn điểm (Bi số → Điểm)';
+
+    const rowsWrap = document.createElement('div');
+    rowsWrap.className = 'den-rules-list';
+    denDraftRows.forEach((row, idx) => {
+      const div = document.createElement('div');
+      div.className = 'den-rule-row';
+
+      const ballInput = document.createElement('input');
+      ballInput.type = 'number';
+      ballInput.min = '1';
+      ballInput.max = String(denDraftBallCount);
+      ballInput.value = String(row.ball);
+      ballInput.className = 'text-input den-num-input';
+      ballInput.addEventListener('change', () => {
+        row.ball = clamp(Math.round(Number(ballInput.value) || 1), 1, denDraftBallCount);
+        ballInput.value = String(row.ball);
+      });
+
+      const arrow = document.createElement('span');
+      arrow.className = 'den-arrow';
+      arrow.textContent = '→';
+
+      const ptsInput = document.createElement('input');
+      ptsInput.type = 'number';
+      ptsInput.min = '1';
+      ptsInput.max = '99';
+      ptsInput.value = String(row.pts);
+      ptsInput.className = 'text-input den-num-input';
+      ptsInput.addEventListener('change', () => {
+        row.pts = clamp(Math.round(Number(ptsInput.value) || 1), 1, 99);
+        ptsInput.value = String(row.pts);
+      });
+
+      const unit = document.createElement('span');
+      unit.className = 'den-unit';
+      unit.textContent = 'điểm';
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'den-del-btn';
+      delBtn.textContent = '×';
+      delBtn.title = 'Xóa bi này';
+      delBtn.addEventListener('click', () => {
+        denDraftRows.splice(idx, 1);
+        renderSetupBody();
+      });
+
+      div.append(
+        Object.assign(document.createElement('span'), { className: 'den-unit', textContent: 'Bi' }),
+        ballInput,
+        arrow,
+        ptsInput,
+        unit,
+        delBtn
+      );
+      rowsWrap.appendChild(div);
+    });
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'mini-hud-btn add-den-row-btn';
+    addBtn.textContent = '+ Thêm bi tính điểm';
+    addBtn.addEventListener('click', () => {
+      const used = new Set(denDraftRows.map((r) => r.ball));
+      let nextBall: number = denDraftBallCount;
+      for (let i = 1; i <= denDraftBallCount; i++) {
+        if (!used.has(i)) {
+          nextBall = i;
+          break;
+        }
+      }
+      denDraftRows.push({ ball: nextBall, pts: 1 });
+      renderSetupBody();
+    });
+
+    // Foul penalty selector
+    const fLabel = document.createElement('div');
+    fLabel.className = 'setup-label';
+    fLabel.textContent = 'Phạt điểm khi phạm lỗi';
+    const fRow = document.createElement('div');
+    fRow.className = 'pill-group';
+    [0, 1, 2].forEach((pen) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `sort-pill${denDraftFoulPenalty === pen ? ' active' : ''}`;
+      b.textContent = pen === 0 ? 'Không trừ' : `-${pen} điểm`;
+      b.addEventListener('click', () => {
+        denDraftFoulPenalty = pen;
+        renderSetupBody();
+      });
+      fRow.appendChild(b);
+    });
+
+    setupBody.append(pLabel, pRow, bLabel, bRow, preLabel, preRow, rLabel, rowsWrap, addBtn, fLabel, fRow);
+    return;
+  }
+
+  // Đánh Lá Bài setup
+  const pLabel = document.createElement('div');
+  pLabel.className = 'setup-label';
+  pLabel.textContent = 'Số người chơi';
+  const pRow = document.createElement('div');
+  pRow.className = 'pill-group';
+  ([2, 3, 4] as const).forEach((cnt) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `sort-pill${cardDraftPlayerCount === cnt ? ' active' : ''}`;
+    b.textContent = `${cnt} Người`;
+    b.addEventListener('click', () => {
+      cardDraftPlayerCount = cnt;
+      const maxPer = Math.floor(15 / cnt);
+      if (cardDraftPerPlayer > maxPer) cardDraftPerPlayer = maxPer;
+      renderSetupBody();
+    });
+    pRow.appendChild(b);
   });
+
+  const cLabel = document.createElement('div');
+  cLabel.className = 'setup-label';
+  cLabel.textContent = 'Số lá bài mỗi người';
+  const cRow = document.createElement('div');
+  cRow.className = 'pill-group';
+  const maxPer = Math.floor(15 / cardDraftPlayerCount);
+  [3, 4, 5, 6].filter((n) => n <= maxPer).forEach((n) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `sort-pill${cardDraftPerPlayer === n ? ' active' : ''}`;
+    b.textContent = `${n} lá`;
+    b.addEventListener('click', () => {
+      cardDraftPerPlayer = n;
+      renderSetupBody();
+    });
+    cRow.appendChild(b);
+  });
+
+  const tip = document.createElement('p');
+  tip.className = 'setup-hint';
+  tip.textContent =
+    'Mẹo: Sau khi vào bàn, bấm nút 🃏 Bài ở góc trên phải (đưa máy cho từng người) để xem lá bài bí mật của mình!';
+
+  setupBody.append(pLabel, pRow, cLabel, cRow, tip);
 }
 
-function closeModeMenu(): void {
-  modeDropdown.classList.remove('open');
-  modeMenu.classList.add('hidden');
-  btnModeTrigger.setAttribute('aria-expanded', 'false');
-}
+// ================= Settings Table Brand Picker =================
 
-function closeTableModelMenu(): void {
-  tableModelDropdown.classList.remove('open');
-  tableModelMenu.classList.add('hidden');
-  btnTableModelTrigger.setAttribute('aria-expanded', 'false');
-}
-
-function buildTableModelMenu(): void {
-  tableModelMenu.innerHTML = '';
+function buildSettingsTableGrid(activeModelId: TableModelId, lockedOnline: boolean): void {
+  settingsTableGrid.innerHTML = '';
   for (const modelId of TABLE_MODEL_ORDER) {
     const spec = TABLE_MODELS[modelId];
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'mode-option table-model-option';
-    btn.dataset.model = modelId;
-    btn.setAttribute('role', 'option');
+    btn.className = `settings-table-chip${modelId === activeModelId ? ' active' : ''}`;
+    btn.disabled = lockedOnline;
     btn.innerHTML = `
-      <span class="opt-ico model-dot" style="--plate-accent:${spec.plateAccent}">🎱</span>
-      <span class="opt-text">
-        <strong>${spec.name}</strong>
-        <small>${spec.difficultyLabel} • Nỉ ${spec.clothSpeedLabel}</small>
-      </span>
+      <strong>${spec.shortName}</strong>
       <span class="pocket-size-pill tier-${spec.difficultyTier}">${spec.pocketInches}</span>
-      <span class="opt-check">✓</span>
+      <small>${spec.clothSpeedLabel}</small>
     `;
-    btn.addEventListener('click', () => {
-      closeTableModelMenu();
-      applyTableModelSelection(modelId);
-    });
-    tableModelMenu.appendChild(btn);
+    btn.addEventListener('click', () => applyTableModelSelection(modelId));
+    settingsTableGrid.appendChild(btn);
   }
-}
-
-function syncTableModelUI(activeModelId: TableModelId, lockedOnline = false): void {
-  const spec = TABLE_MODELS[activeModelId] ?? TABLE_MODELS.aplus;
-  tableModelTriggerLabel.textContent = `${spec.shortName} ${spec.pocketInches}`;
-  btnTableModelTrigger.disabled = lockedOnline;
-  btnTableModelTrigger.title = lockedOnline
-    ? `Trận Online sử dụng bàn ${spec.name} (${spec.pocketInches}) của chủ phòng`
-    : 'Chọn hãng bàn thi đấu (kích cỡ lỗ & tốc độ nỉ)';
-
-  const savedSpec =
-    TABLE_MODELS[profileMgr.getProfile().equippedTableModel] ?? TABLE_MODELS.aplus;
-  onlineRoomTableHint.innerHTML = `Bàn thi đấu của bạn: <strong>${savedSpec.name} (${savedSpec.pocketInches})</strong>`;
-
-  tableModelMenu
-    .querySelectorAll<HTMLButtonElement>('.table-model-option')
-    .forEach((opt) => {
-      opt.classList.toggle('active', opt.dataset.model === activeModelId);
-    });
 }
 
 function applyTableModelSelection(modelId: TableModelId): void {
   if (game.getState().mode === 'online') {
     showToast(
       'Đang trong trận Online',
-      'Không thể đổi loại bàn giữa trận Online. Hãy đổi khi ở sảnh hoặc Offline!',
+      'Không thể đổi bàn giữa trận Online.',
       'info',
-      3000
+      2800
     );
     return;
   }
@@ -358,7 +675,8 @@ function applyTableModelSelection(modelId: TableModelId): void {
   if (!spec) return;
   profileMgr.equipTableModel(modelId);
   game.setTableModel(modelId);
-  syncTableModelUI(modelId, false);
+  refreshProfileDisplays();
+  buildSettingsTableGrid(modelId, false);
   if (network.getStatus() === 'connected') {
     const updated = profileMgr.getProfile();
     network.send({
@@ -373,49 +691,21 @@ function applyTableModelSelection(modelId: TableModelId): void {
     `Đã đổi bàn ${spec.name}`,
     `Lỗ ${spec.pocketInches} • ${spec.difficultyLabel} • Nỉ ${spec.clothSpeedLabel}`,
     'gold',
-    3200
+    3000
   );
   if (!shopModal.classList.contains('hidden')) {
-    showFeedback(shopToast, `Đã áp dụng bàn ${spec.name} (${spec.pocketInches})!`);
     renderShop();
   }
 }
 
-function renderMiniBalls(
-  container: HTMLDivElement,
-  group: BallGroup | null,
-  balls: Ball[]
-): void {
-  container.innerHTML = '';
-  if (!group) {
-    const span = document.createElement('span');
-    span.className = 'rack-placeholder';
-    span.textContent = 'Chưa phân nhóm';
-    container.appendChild(span);
-    return;
-  }
-  const remaining = getRemainingGroupBalls(balls, group);
-  if (remaining.length === 0) {
-    const eight = balls.find((b) => b.isEight);
-    if (eight && !eight.pocketed) {
-      container.appendChild(createMiniBallEl(8, false));
-    }
-    return;
-  }
-  for (const ball of remaining) {
-    container.appendChild(createMiniBallEl(ball.id, ball.isStripe));
-  }
-}
+// ================= Players Strip Rendering (2P & 3–4P) =================
 
 function createMiniBallEl(id: number, isStripe: boolean): HTMLDivElement {
   const el = document.createElement('div');
   el.className = `mini-ball${isStripe ? ' stripe' : ''}`;
   const color = BALL_COLORS[id] ?? '#ffffff';
-  if (isStripe) {
-    el.style.setProperty('--stripe-color', color);
-  } else {
-    el.style.backgroundColor = color;
-  }
+  if (isStripe) el.style.setProperty('--stripe-color', color);
+  else el.style.backgroundColor = color;
   const num = document.createElement('span');
   num.className = 'mini-ball-num';
   num.textContent = String(id);
@@ -423,64 +713,192 @@ function createMiniBallEl(id: number, isStripe: boolean): HTMLDivElement {
   return el;
 }
 
-function updateGroupBadge(
-  badge: HTMLSpanElement,
-  group: BallGroup | null,
-  balls: Ball[]
-): void {
-  badge.className = 'group-badge';
-  if (!group) {
-    badge.textContent = getGroupLabel(null);
-    return;
-  }
-  const remaining = getRemainingGroupBalls(balls, group).length;
-  if (remaining === 0) {
-    badge.classList.add('eight');
-    badge.textContent = 'Đánh bi số 8!';
-  } else {
-    badge.classList.add(group);
-    badge.textContent = getGroupLabel(group);
-  }
-}
-
-function formatSpinLabel(spin: CueSpin): string {
-  const parts: string[] = [];
-  if (spin.y > 0.16) parts.push('Cule');
-  else if (spin.y < -0.16) parts.push('Trô');
-  if (spin.x < -0.16) parts.push('Trái');
-  else if (spin.x > 0.16) parts.push('Phải');
-  return parts.length === 0 ? 'Tâm bi' : parts.join(' + ');
-}
-
 function getInitials(name: string, fallback: string): string {
   const parts = name.trim().split(/\s+/);
-  if (parts.length === 0 || !parts[0]) return fallback;
+  if (!parts[0]) return fallback;
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function renderPlayersStrip(state: GameState, balls: Ball[]): void {
+  const isOnline = state.mode === 'online';
+  const isAi = state.mode === 'ai';
+  const count = state.playerCount ?? 2;
+
+  playersStrip.innerHTML = '';
+  playersStrip.classList.toggle('multi', count >= 3);
+
+  for (let i = 1; i <= count; i++) {
+    const pid = i as PlayerId;
+    const p = state.players[pid];
+    if (!p) continue;
+    const active = state.currentPlayer === pid && state.phase !== 'GAME_OVER';
+
+    const chip = document.createElement('div');
+    chip.className = `pchip${active ? ' active' : ''}`;
+    chip.dataset.seat = String(pid);
+
+    const avatar = document.createElement('div');
+    avatar.className = `player-avatar p${pid}${isAi && pid === 2 ? ' ai' : ''}`;
+    avatar.textContent =
+      isAi && pid === 2
+        ? 'AI'
+        : isOnline
+          ? getInitials(p.name, `P${pid}`)
+          : `P${pid}`;
+
+    const info = document.createElement('div');
+    info.className = 'pchip-info';
+
+    const nameRow = document.createElement('div');
+    nameRow.className = 'pchip-name-row';
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'player-name';
+    nameSpan.textContent = p.name;
+    nameRow.appendChild(nameSpan);
+    if (isOnline && p.elo !== undefined) {
+      const elo = document.createElement('span');
+      elo.className = 'elo-pill';
+      elo.textContent = String(p.elo);
+      nameRow.appendChild(elo);
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'pchip-meta';
+
+    if (state.variant === 'den') {
+      const score = p.score ?? 0;
+      const badge = document.createElement('span');
+      badge.className = `score-pill${score < 0 ? ' neg' : score > 0 ? ' pos' : ''}`;
+      badge.textContent = `${score} điểm`;
+      meta.appendChild(badge);
+    } else if (state.variant === 'card') {
+      const left = getPlayerRemainingCards(p, balls).length;
+      const total = p.cards?.length ?? 0;
+      const badge = document.createElement('span');
+      badge.className = `score-pill${left <= 1 && total > 0 ? ' hot' : ''}`;
+      badge.textContent = `🃏 Còn ${left}/${total} lá`;
+      meta.appendChild(badge);
+    } else if (state.variant === '8ball') {
+      const g = p.group;
+      if (!g) {
+        const span = document.createElement('span');
+        span.className = 'group-badge';
+        span.textContent = 'Bàn mở';
+        meta.appendChild(span);
+      } else {
+        const rem = getRemainingGroupBalls(balls, g);
+        if (rem.length === 0) {
+          const eight = balls.find((b) => b.isEight && !b.pocketed);
+          if (eight) meta.appendChild(createMiniBallEl(8, false));
+          const span = document.createElement('span');
+          span.className = 'group-badge eight';
+          span.textContent = 'Bi 8!';
+          meta.appendChild(span);
+        } else {
+          rem.forEach((b) => meta.appendChild(createMiniBallEl(b.id, b.isStripe)));
+        }
+      }
+    } else {
+      const span = document.createElement('span');
+      span.className = 'group-badge';
+      span.textContent = state.variant === '10ball' ? '10-Bi' : '9-Bi';
+      meta.appendChild(span);
+    }
+
+    info.append(nameRow, meta);
+
+    const timerTrack = document.createElement('div');
+    timerTrack.className = 'turn-timer-track';
+    const timerBar = document.createElement('div');
+    timerBar.className = 'turn-timer-bar';
+    timerBar.id = `p${pid}-timer-bar`;
+    timerTrack.appendChild(timerBar);
+
+    const chat = document.createElement('div');
+    chat.className = `chat-bubble hidden${pid === 2 ? ' right' : ''}`;
+    chat.id = `p${pid}-chat-bubble`;
+
+    chip.append(avatar, info, timerTrack, chat);
+    playersStrip.appendChild(chip);
+  }
+}
+
 function showChatBubble(seat: 1 | 2, text: string): void {
-  const el = seat === 1 ? p1ChatBubble : p2ChatBubble;
+  const el = document.getElementById(`p${seat}-chat-bubble`);
+  if (!el) return;
   el.textContent = text;
   el.classList.remove('hidden');
-  if (chatBubbleTimers[seat] !== null) {
-    window.clearTimeout(chatBubbleTimers[seat]!);
-  }
+  if (chatBubbleTimers[seat]) window.clearTimeout(chatBubbleTimers[seat]!);
   chatBubbleTimers[seat] = window.setTimeout(() => {
     el.classList.add('hidden');
     chatBubbleTimers[seat] = null;
   }, 3200);
 }
 
+// ================= Secret Cards Viewer (Đánh Lá Bài) =================
+
+function openCardsModal(): void {
+  const st = game.getState();
+  if (st.variant !== 'card') return;
+  const pid = st.currentPlayer;
+  const player = st.players[pid];
+  if (!player) return;
+  cardsModalTitle.textContent = `🃏 Bài của ${player.name}`;
+  cardsModalBody.innerHTML = '';
+
+  const gate = document.createElement('div');
+  gate.className = 'cards-gate';
+  gate.innerHTML = `
+    <p>Hãy chắc chắn chỉ có <strong>${player.name}</strong> nhìn màn hình!</p>
+    <button type="button" class="hud-btn primary large">👁 Hiện bài bí mật</button>
+  `;
+  gate.querySelector('button')!.addEventListener('click', () => {
+    renderRevealedCards(player.cards ?? [], game.getBalls(), player.name);
+  });
+  cardsModalBody.appendChild(gate);
+  showModal(cardsModal);
+}
+
+function renderRevealedCards(cards: number[], balls: Ball[], name: string): void {
+  cardsModalBody.innerHTML = '';
+  const pocketedSet = new Set(balls.filter((b) => b.pocketed && !b.isCue).map((b) => b.id));
+  const row = document.createElement('div');
+  row.className = 'secret-cards-row';
+
+  for (const id of cards) {
+    const face = CARD_LABELS[id] ?? { rank: String(id), suit: '●', red: false };
+    const cleared = pocketedSet.has(id);
+    const tile = document.createElement('div');
+    tile.className = `playing-card${face.red ? ' red' : ''}${cleared ? ' cleared' : ''}`;
+    tile.innerHTML = `
+      <span class="card-corner">${face.rank}${face.suit}</span>
+      <span class="card-ball-badge" style="background:${BALL_COLORS[id] ?? '#fff'}">${id}</span>
+      <span class="card-status">${cleared ? '✓ ĐÃ ĂN' : 'CÒN TRÊN BÀN'}</span>
+    `;
+    row.appendChild(tile);
+  }
+
+  const foot = document.createElement('div');
+  foot.className = 'cards-foot';
+  const rem = cards.filter((id) => !pocketedSet.has(id)).length;
+  foot.innerHTML = `<small>${name}: còn <strong>${rem}/${cards.length}</strong> lá chưa ăn.</small>`;
+  const hideBtn = document.createElement('button');
+  hideBtn.type = 'button';
+  hideBtn.className = 'hud-btn primary';
+  hideBtn.textContent = '🙈 Ẩn bài & Đóng';
+  hideBtn.addEventListener('click', () => hideModal(cardsModal));
+  foot.appendChild(hideBtn);
+
+  cardsModalBody.append(row, foot);
+}
+
 // ================= Game & Network =================
 
 const network = new PoolNetworkClient({
   onStatusChange: (status) => {
-    if (status === 'connecting') {
-      onlineCountDisplay.textContent = 'Đang kết nối...';
-    } else if (status === 'disconnected') {
-      onlineCountDisplay.textContent = 'Chưa kết nối';
-    }
+    if (status === 'connecting') onlineCountDisplay.textContent = 'Đang kết nối...';
+    else if (status === 'disconnected') onlineCountDisplay.textContent = 'Chưa kết nối';
   },
   onMessage: (msg) => handleServerMessage(msg),
 });
@@ -494,18 +912,13 @@ const game = new PoolGame(canvas, {
   onLocalMatchEnd: (won, mode, aiDiff) => {
     if (mode === 'ai') {
       const { coinsEarned } = profileMgr.recordLocalResult(won, mode, aiDiff);
-      refreshCoinBadges();
+      refreshProfileDisplays();
       lastRewardBanner = won
         ? `🎉 +${coinsEarned} Xu thưởng thắng AI!`
         : `+${coinsEarned} Xu an ủi`;
       gameOverReward.textContent = lastRewardBanner;
       gameOverReward.classList.remove('hidden');
-      showToast(
-        won ? 'Chiến thắng!' : 'Kết thúc ván đấu',
-        lastRewardBanner,
-        won ? 'gold' : 'info',
-        4200
-      );
+      showToast(won ? 'Chiến thắng!' : 'Kết thúc ván đấu', lastRewardBanner, won ? 'gold' : 'info', 4200);
     } else {
       gameOverReward.classList.add('hidden');
     }
@@ -513,30 +926,25 @@ const game = new PoolGame(canvas, {
   onOnlineAim: (aimAngle, power, spin, cuePos, cueType) => {
     network.send({ type: 'aim_update', aimAngle, power, spin, cuePos, cueType });
   },
-  onOnlinePlaceCue: (pos) => {
-    network.send({ type: 'place_cue', pos });
-  },
-  onOnlineCallPocket: (pocketId) => {
-    network.send({ type: 'call_pocket', pocketId });
-  },
+  onOnlinePlaceCue: (pos) => network.send({ type: 'place_cue', pos }),
+  onOnlineCallPocket: (pocketId) => network.send({ type: 'call_pocket', pocketId }),
   onOnlineShoot: (aimAngle, power, spin, cuePos, cueType) => {
     network.send({ type: 'shoot', aimAngle, power, spin, cuePos, cueType });
   },
-  onOnlineSimDone: () => {
-    network.send({ type: 'client_sim_done' });
-  },
+  onOnlineSimDone: () => network.send({ type: 'client_sim_done' }),
 });
 
 gameReady = true;
 const initProf = profileMgr.getProfile();
-buildTableModelMenu();
+buildLobbyCards();
 game.setLocalPlayerName(initProf.name);
 game.setLocalCueSkin(initProf.equippedCue);
 game.setTableTheme(initProf.equippedTable);
 game.setTableModel(initProf.equippedTableModel);
-syncTableModelUI(initProf.equippedTableModel, false);
-refreshCoinBadges();
+buildSettingsTableGrid(initProf.equippedTableModel, false);
+refreshProfileDisplays();
 game.start();
+showLobbyScreen();
 
 // Quick Chat buttons
 for (const phrase of QUICK_CHAT_PHRASES) {
@@ -544,9 +952,7 @@ for (const phrase of QUICK_CHAT_PHRASES) {
   btn.type = 'button';
   btn.className = 'quick-chat-btn';
   btn.textContent = phrase;
-  btn.addEventListener('click', () => {
-    network.send({ type: 'quick_chat', text: phrase });
-  });
+  btn.addEventListener('click', () => network.send({ type: 'quick_chat', text: phrase }));
   quickChatBar.appendChild(btn);
 }
 
@@ -567,10 +973,7 @@ function handleServerMessage(msg: ServerWsMessage): void {
     case 'room_created': {
       createdRoomCode.textContent = msg.roomCode;
       roomCodeBox.classList.remove('hidden');
-      showFeedback(
-        onlineFeedback,
-        `Phòng ${msg.roomCode} đã sẵn sàng! Gửi mã này cho bạn bè (hoặc mở thêm tab mới để vào).`
-      );
+      showFeedback(onlineFeedback, `Phòng ${msg.roomCode} đã sẵn sàng! Gửi mã này cho bạn bè.`);
       showToast(`Đã tạo phòng ${msg.roomCode}`, 'Gửi mã 4 ký tự cho bạn bè để bắt đầu!', 'success', 3800);
       break;
     }
@@ -581,14 +984,15 @@ function handleServerMessage(msg: ServerWsMessage): void {
     }
     case 'match_start': {
       hideModal(onlineModal);
+      hideModal(settingsModal);
       btnQuickMatch.classList.remove('hidden');
       btnCancelQueue.classList.add('hidden');
       roomCodeBox.classList.add('hidden');
       onlineFeedback.classList.add('hidden');
-      syncModeDropdownUI('online');
       btnRematchOnline.textContent = 'Tái đấu Online';
       btnRematchOnline.disabled = false;
       game.startOnlineMatch(msg.seat, msg.state, msg.balls, msg.turnDeadline);
+      showGameScreen();
       const spec = TABLE_MODELS[msg.state.tableModel] ?? TABLE_MODELS.aplus;
       showToast(
         `Trận đấu bắt đầu! (Phòng ${msg.roomCode})`,
@@ -611,14 +1015,7 @@ function handleServerMessage(msg: ServerWsMessage): void {
       break;
     }
     case 'shot_started': {
-      game.applyOnlineShotStarted(
-        msg.shooter,
-        msg.aimAngle,
-        msg.power,
-        msg.spin,
-        msg.cuePos,
-        msg.cueType
-      );
+      game.applyOnlineShotStarted(msg.shooter, msg.aimAngle, msg.power, msg.spin, msg.cuePos, msg.cueType);
       break;
     }
     case 'turn_state': {
@@ -646,7 +1043,7 @@ function applyOnlineGameOverReward(state: GameState, elo: EloResultPayload): voi
   const newElo = seat === 1 ? elo.p1Elo : elo.p2Elo;
   const delta = seat === 1 ? elo.p1Delta : elo.p2Delta;
   const { coinsEarned } = profileMgr.applyOnlineElo(newElo, won);
-  refreshCoinBadges();
+  refreshProfileDisplays();
   const sign = delta >= 0 ? '+' : '';
   const summary = `ELO: ${newElo} (${sign}${delta}) • +${coinsEarned} Xu`;
   gameOverReward.textContent = summary;
@@ -654,11 +1051,13 @@ function applyOnlineGameOverReward(state: GameState, elo: EloResultPayload): voi
   showToast(won ? 'Thắng trận Online!' : 'Thua trận Online', summary, won ? 'gold' : 'info', 4500);
 }
 
-function syncTimer(timeLeft: number | null, currentPlayer: 1 | 2): void {
+function syncTimer(timeLeft: number | null, currentPlayer: PlayerId): void {
   if (timeLeft === null) {
     timerBadge.classList.add('hidden');
-    p1TimerBar.style.width = '0%';
-    p2TimerBar.style.width = '0%';
+    for (let i = 1; i <= 4; i++) {
+      const bar = document.getElementById(`p${i}-timer-bar`);
+      if (bar) bar.style.width = '0%';
+    }
     return;
   }
 
@@ -667,57 +1066,31 @@ function syncTimer(timeLeft: number | null, currentPlayer: 1 | 2): void {
   timerBadge.classList.toggle('urgent', timeLeft <= 8);
 
   const pct = clamp((timeLeft / TURN_TIME_SECONDS) * 100, 0, 100);
-  p1TimerBar.style.width = currentPlayer === 1 ? `${pct}%` : '0%';
-  p2TimerBar.style.width = currentPlayer === 2 ? `${pct}%` : '0%';
+  for (let i = 1; i <= 4; i++) {
+    const bar = document.getElementById(`p${i}-timer-bar`);
+    if (bar) bar.style.width = currentPlayer === i ? `${pct}%` : '0%';
+  }
 }
 
 function syncHud(state: GameState, balls: Ball[]): void {
   const isOnline = state.mode === 'online';
-  const isAi = state.mode === 'ai';
+  const vInfo = VARIANT_INFO[state.variant ?? '8ball'] ?? VARIANT_INFO['8ball'];
+  variantPill.textContent = vInfo.shortName;
+  variantPill.style.borderColor = vInfo.accent;
+  variantPill.style.color = vInfo.accent;
 
-  p1NameEl.textContent = state.players[1].name;
-  p2NameEl.textContent = state.players[2].name;
-
-  p1Avatar.textContent = isOnline ? getInitials(state.players[1].name, 'P1') : 'P1';
-  p2Avatar.textContent = isAi
-    ? 'AI'
-    : isOnline
-      ? getInitials(state.players[2].name, 'P2')
-      : 'P2';
-  p2Avatar.classList.toggle('ai', isAi);
-
-  p1EloEl.classList.toggle('hidden', !isOnline);
-  p2EloEl.classList.toggle('hidden', !isOnline);
-  if (isOnline) {
-    p1EloEl.textContent = `${state.players[1].elo ?? 1200}`;
-    p2EloEl.textContent = `${state.players[2].elo ?? 1200}`;
-  }
-
-  p1Card.classList.toggle(
-    'active',
-    state.currentPlayer === 1 && state.phase !== 'GAME_OVER'
-  );
-  p2Card.classList.toggle(
-    'active',
-    state.currentPlayer === 2 && state.phase !== 'GAME_OVER'
-  );
-
-  updateGroupBadge(p1GroupEl, state.players[1].group, balls);
-  updateGroupBadge(p2GroupEl, state.players[2].group, balls);
-
-  renderMiniBalls(p1BallsEl, state.players[1].group, balls);
-  renderMiniBalls(p2BallsEl, state.players[2].group, balls);
-
+  renderPlayersStrip(state, balls);
   statusBannerText.textContent = state.statusText;
   quickChatBar.classList.toggle('hidden', !isOnline);
+  btnViewCards.classList.toggle('hidden', state.variant !== 'card');
   btnLeaveOnline.classList.toggle('hidden', !isOnline);
   btnNewGame.classList.toggle('hidden', isOnline);
-  btnCallPocket.disabled = isOnline;
+  btnCallPocket.disabled = isOnline || (state.variant !== '8ball' && state.variant !== '10ball');
   btnCallPocket.setAttribute('aria-pressed', String(state.callPocket8));
   callPocketText.textContent = state.callPocket8
-    ? 'Chỉ lỗ Bi 8: Bật'
-    : 'Chỉ lỗ Bi 8: Tắt';
-  syncTableModelUI(state.tableModel ?? 'aplus', isOnline);
+    ? 'Chỉ lỗ Bi chốt: Bật'
+    : 'Chỉ lỗ Bi chốt: Tắt';
+  buildSettingsTableGrid(state.tableModel ?? 'aplus', isOnline);
 
   if (controlSidebar) {
     const locked =
@@ -733,14 +1106,20 @@ function syncHud(state: GameState, balls: Ball[]): void {
     }
   }
   updateSpinCueInfo(
-    state.players[state.currentPlayer].cueSkin ?? profileMgr.getProfile().equippedCue
+    state.players[state.currentPlayer]?.cueSkin ?? profileMgr.getProfile().equippedCue
   );
 
-  // Smart state-transition toast notifications
+  // State-transition toast notifications
   if (state.foulText && state.foulText !== prevFoulText) {
-    showToast('Phạm lỗi!', state.foulText.replace(/^Lỗi:\s*/, ''), 'foul', 4000);
+    showToast('Phạm lỗi!', state.foulText.replace(/^Lỗi:\s*/, ''), 'foul', 3600);
   }
-  if (prevTableOpen && !state.tableOpen && state.players[1].group && state.players[2].group) {
+  if (
+    state.variant === '8ball' &&
+    prevTableOpen &&
+    !state.tableOpen &&
+    state.players[1].group &&
+    state.players[2].group
+  ) {
     showToast(
       'Đã phân nhóm bi!',
       `${state.players[1].name}: ${getGroupLabel(state.players[1].group)} • ${state.players[2].name}: ${getGroupLabel(state.players[2].group)}`,
@@ -759,9 +1138,29 @@ function syncHud(state: GameState, balls: Ball[]): void {
   }
 
   if (state.phase === 'GAME_OVER' && state.winner) {
-    gameOverTitle.textContent = `${state.players[state.winner].name} chiến thắng!`;
+    gameOverTitle.textContent = `${state.players[state.winner]?.name ?? 'Người chơi'} chiến thắng!`;
     gameOverReason.textContent = state.winReason;
+
+    if (state.finalStandings && state.finalStandings.length > 0) {
+      gameOverStandings.innerHTML = '';
+      state.finalStandings.forEach((entry, idx) => {
+        const row = document.createElement('div');
+        row.className = `standing-row${idx === 0 ? ' top' : ''}`;
+        const medal = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `${idx + 1}.`;
+        const metric =
+          state.variant === 'den'
+            ? `${entry.score ?? 0} điểm`
+            : `Còn ${entry.cardsLeft ?? 0} lá (${(entry.cards ?? []).join(', ')})`;
+        row.innerHTML = `<span>${medal} ${entry.name}</span><strong>${metric}</strong>`;
+        gameOverStandings.appendChild(row);
+      });
+      gameOverStandings.classList.remove('hidden');
+    } else {
+      gameOverStandings.classList.add('hidden');
+    }
+
     btnPlayAgain.classList.toggle('hidden', isOnline);
+    btnGameOverLobby.classList.toggle('hidden', isOnline);
     btnRematchOnline.classList.toggle('hidden', !isOnline);
     btnExitGameOver.classList.toggle('hidden', !isOnline);
     if (state.mode === 'pvp') {
@@ -773,26 +1172,40 @@ function syncHud(state: GameState, balls: Ball[]): void {
   }
 }
 
+// ================= Backdrop-Locked Spin Popover =================
+
 function openSpinPopover(): void {
   if (game.isOpponentTurn()) return;
   const st = game.getState();
   if (st.phase !== 'AIMING' && st.phase !== 'CHARGING') return;
   updateSpinCueInfo(
-    st.players[st.currentPlayer].cueSkin ?? profileMgr.getProfile().equippedCue
+    st.players[st.currentPlayer]?.cueSkin ?? profileMgr.getProfile().equippedCue
   );
-  spinPopover.classList.remove('hidden');
+  spinModalBackdrop.classList.remove('hidden');
+  syncInputLock();
 }
 
 function closeSpinPopover(): void {
-  spinPopover.classList.add('hidden');
+  if (spinModalBackdrop.classList.contains('hidden')) return;
+  spinModalBackdrop.classList.add('hidden');
+  bigSpinDragging = false;
+  syncInputLock();
+}
+
+function formatSpinLabel(spin: CueSpin): string {
+  const parts: string[] = [];
+  if (spin.y > 0.16) parts.push('Cule');
+  else if (spin.y < -0.16) parts.push('Trô');
+  if (spin.x < -0.16) parts.push('Trái');
+  else if (spin.x > 0.16) parts.push('Phải');
+  return parts.length === 0 ? 'Tâm bi' : parts.join(' + ');
 }
 
 function formatClockPosition(spin: CueSpin): string {
   const mag = Math.hypot(spin.x, spin.y);
   if (mag < 0.14) return '';
   const angleDeg = (Math.atan2(spin.x, spin.y) * 180) / Math.PI;
-  const normalized = (angleDeg + 360) % 360;
-  const hour = Math.round(normalized / 30) || 12;
+  const hour = Math.round(((angleDeg + 360) % 360) / 30) || 12;
   return ` (${hour} giờ)`;
 }
 
@@ -812,16 +1225,12 @@ function updateSpinCueInfo(overrideSkinId?: CueSkinId): void {
   const typeSpec = CUE_TYPE_SPECS[cueType] ?? CUE_TYPE_SPECS.play;
   const skin = CUE_SKINS[skinId] ?? CUE_SKINS.classic;
   const maxDeg = (skin.maxDeflectionDeg * typeSpec.deflectionMult).toFixed(1);
-  const clampNote =
-    typeSpec.maxSpinRadius < 1 ? ' • Giới hạn tâm an toàn' : '';
+  const clampNote = typeSpec.maxSpinRadius < 1 ? ' • Giới hạn tâm an toàn' : '';
   spinCueInfo.textContent = `${typeSpec.name} • ${skin.name} • Bạt: ${maxDeg}°${clampNote}`;
   updateSpinPhysicsReadout(currentSpinState, skinId);
 }
 
-function updateSpinPhysicsReadout(
-  spin: CueSpin,
-  overrideSkinId?: CueSkinId
-): void {
+function updateSpinPhysicsReadout(spin: CueSpin, overrideSkinId?: CueSkinId): void {
   const skinId =
     overrideSkinId ??
     (gameReady ? game.getActiveCueSkin() : profileMgr.getProfile().equippedCue);
@@ -833,30 +1242,23 @@ function updateSpinPhysicsReadout(
 
   if (cueType === 'jump') {
     spinSquirtReadout.className = 'spin-squirt-readout low';
-    spinSquirtReadout.textContent =
-      'Cơ Nhảy: Đưa vòng Điểm đáp tới bi mục tiêu phía sau bi chắn';
+    spinSquirtReadout.textContent = 'Cơ Nhảy: Đưa vòng Điểm đáp qua bi chắn';
     return;
   }
 
-  const previewPower = 0.65;
-  const squirtRad = computeSquirtAngle(spin.x, previewPower, skinId, cueType);
+  const squirtRad = computeSquirtAngle(spin.x, 0.65, skinId, cueType);
   const squirtDeg = Math.abs((squirtRad * 180) / Math.PI);
-
   spinSquirtReadout.className = 'spin-squirt-readout';
   if (Math.abs(spin.x) <= 0.05) {
     spinSquirtReadout.textContent = 'Độ bạt ngang: 0.0° • Ngắm thẳng tâm cơ';
     return;
   }
-
-  const level =
-    squirtDeg >= 2.0 ? 'nhiều' : squirtDeg >= 0.9 ? 'vừa' : 'rất ít';
+  const level = squirtDeg >= 2.0 ? 'nhiều' : squirtDeg >= 0.9 ? 'vừa' : 'rất ít';
   spinSquirtReadout.classList.add(squirtDeg >= 1.8 ? 'high' : 'low');
-
-  if (spin.x > 0) {
-    spinSquirtReadout.textContent = `Bi bạt Trái ~${squirtDeg.toFixed(1)}° → Trừ phê sang Phải (${level})`;
-  } else {
-    spinSquirtReadout.textContent = `Bi bạt Phải ~${squirtDeg.toFixed(1)}° → Trừ phê sang Trái (${level})`;
-  }
+  spinSquirtReadout.textContent =
+    spin.x > 0
+      ? `Bi bạt Trái ~${squirtDeg.toFixed(1)}° → Trừ phê sang Phải (${level})`
+      : `Bi bạt Phải ~${squirtDeg.toFixed(1)}° → Trừ phê sang Trái (${level})`;
 }
 
 function isPowerBarHorizontal(): boolean {
@@ -869,8 +1271,7 @@ function syncPowerBar(power: number): void {
   powerValue.textContent = `${pct}%`;
   powerTrack.setAttribute('aria-valuenow', String(pct));
 
-  const isHorizontal = isPowerBarHorizontal();
-  if (isHorizontal) {
+  if (isPowerBarHorizontal()) {
     powerFill.style.height = '100%';
     powerFill.style.width = `${pct}%`;
     powerThumb.style.top = '3px';
@@ -903,7 +1304,7 @@ function syncSpinPad(spin: CueSpin): void {
 
 function renderShop(): void {
   const prof = profileMgr.getProfile();
-  refreshCoinBadges();
+  refreshProfileDisplays();
   shopCuesGrid.innerHTML = '';
   shopModelsGrid.innerHTML = '';
   shopTablesGrid.innerHTML = '';
@@ -924,13 +1325,6 @@ function renderShop(): void {
     return 0;
   });
 
-  if (cueIds.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'shop-empty';
-    empty.textContent = 'Không có mẫu cơ nào phù hợp bộ lọc hiện tại.';
-    shopCuesGrid.appendChild(empty);
-  }
-
   cueIds.forEach((skinId) => {
     const skin = CUE_SKINS[skinId];
     const unlocked = prof.unlockedCues.includes(skinId);
@@ -938,7 +1332,6 @@ function renderShop(): void {
 
     const card = document.createElement('div');
     card.className = `shop-item${equipped ? ' equipped' : ''}`;
-
     const preview = document.createElement('div');
     preview.className = 'cue-preview-bar';
     preview.style.background = `linear-gradient(90deg, ${skin.tipColor} 0%, ${skin.shaftStops[1]} 42%, ${skin.collarColor} 45%, ${skin.buttStops[0]} 100%)`;
@@ -976,30 +1369,15 @@ function renderShop(): void {
         : `Mua (${skin.price} Xu)`;
     btn.disabled = equipped;
     btn.addEventListener('click', () => {
-      const wasUnlocked = prof.unlockedCues.includes(skinId);
       const res = profileMgr.buyOrEquipCue(skinId);
       if (!res.ok) {
         showFeedback(shopToast, res.reason ?? 'Không thể mua.', true);
-        showToast('Không đủ Xu', res.reason ?? 'Hãy đấu AI hoặc Online để kiếm thêm Xu!', 'foul', 3000);
         return;
       }
       game.setLocalCueSkin(skinId);
       updateSpinCueInfo(skinId);
-      if (network.getStatus() === 'connected') {
-        const updated = profileMgr.getProfile();
-        network.send({
-          type: 'hello',
-          playerId: updated.id,
-          name: updated.name,
-          cueSkin: updated.equippedCue,
-          tableModel: updated.equippedTableModel,
-        });
-      }
-      const msg = wasUnlocked
-        ? `Đã trang bị ${skin.name}!`
-        : `Đã mở khóa & trang bị ${skin.name}!`;
-      showFeedback(shopToast, msg);
-      showToast('Đổi cơ thành công', msg, 'success', 2800);
+      showFeedback(shopToast, `Đã trang bị ${skin.name}!`);
+      showToast('Đổi cơ thành công', skin.name, 'success', 2600);
       renderShop();
     });
 
@@ -1007,12 +1385,7 @@ function renderShop(): void {
     shopCuesGrid.appendChild(card);
   });
 
-  // Tournament Table Models (all free to switch)
-  const modelIds = TABLE_MODEL_ORDER.filter(() => {
-    if (shopFilter === 'locked') return false;
-    return true;
-  });
-
+  const modelIds = TABLE_MODEL_ORDER.filter(() => shopFilter !== 'locked');
   modelIds.sort((a, b) => {
     const ma = TABLE_MODELS[a];
     const mb = TABLE_MODELS[b];
@@ -1022,13 +1395,6 @@ function renderShop(): void {
     return 0;
   });
 
-  if (modelIds.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'shop-empty';
-    empty.textContent = 'Cả 5 hãng bàn thi đấu đều miễn phí và đã mở khóa sẵn!';
-    shopModelsGrid.appendChild(empty);
-  }
-
   modelIds.forEach((modelId) => {
     const spec = TABLE_MODELS[modelId];
     const equipped = prof.equippedTableModel === modelId;
@@ -1037,28 +1403,22 @@ function renderShop(): void {
 
     const card = document.createElement('div');
     card.className = `shop-item${equipped ? ' equipped' : ''}`;
-
     const preview = document.createElement('div');
     preview.className = 'table-model-preview';
     preview.style.borderColor = spec.plateAccent;
     preview.innerHTML = `
       <span class="model-plate-badge" style="color:${spec.plateAccent};border-color:${spec.plateAccent}">${spec.badgeText}</span>
-      <div class="pocket-gauge" title="Độ rộng miệng lỗ ${spec.pocketInches}">
-        <span class="pocket-gauge-fill tier-${spec.difficultyTier}" style="width:${pct}%"></span>
-      </div>
+      <div class="pocket-gauge"><span class="pocket-gauge-fill tier-${spec.difficultyTier}" style="width:${pct}%"></span></div>
       <span class="pocket-size-pill tier-${spec.difficultyTier}">${spec.pocketInches}</span>
     `;
-
     const head = document.createElement('div');
     head.className = 'shop-item-head';
     head.innerHTML = `<span class="shop-item-name">${spec.name}</span><span>${
       equipped ? '✅ Đang dùng' : 'Miễn phí'
     }</span>`;
-
     const desc = document.createElement('div');
     desc.className = 'shop-item-desc';
     desc.textContent = spec.desc;
-
     const stats = document.createElement('div');
     stats.className = 'cue-stats-row';
     stats.innerHTML = `
@@ -1066,15 +1426,10 @@ function renderShop(): void {
       <span class="stat-chip">Băng: ${Math.round(spec.cushionRestitution * 100)}%</span>
       <span class="stat-chip">Nỉ: ${spec.clothSpeedLabel}</span>
     `;
-
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `hud-btn ${equipped ? '' : 'primary'}`;
-    btn.textContent = equipped
-      ? 'Đang sử dụng'
-      : isOnlineLocked
-        ? 'Khóa trong trận Online'
-        : `Chọn bàn ${spec.shortName}`;
+    btn.textContent = equipped ? 'Đang sử dụng' : `Chọn bàn ${spec.shortName}`;
     btn.disabled = equipped || isOnlineLocked;
     btn.addEventListener('click', () => applyTableModelSelection(modelId));
 
@@ -1088,7 +1443,6 @@ function renderShop(): void {
     if (shopFilter === 'locked') return !owned;
     return true;
   });
-
   tableIds.sort((a, b) => {
     const ta = TABLE_THEMES[a];
     const tb = TABLE_THEMES[b];
@@ -1097,36 +1451,24 @@ function renderShop(): void {
     return 0;
   });
 
-  if (tableIds.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'shop-empty';
-    empty.textContent = 'Không có màu bàn nào phù hợp bộ lọc hiện tại.';
-    shopTablesGrid.appendChild(empty);
-  }
-
   tableIds.forEach((themeId) => {
     const theme = TABLE_THEMES[themeId];
     const unlocked = prof.unlockedTables.includes(themeId);
     const equipped = prof.equippedTable === themeId;
-
     const card = document.createElement('div');
     card.className = `shop-item${equipped ? ' equipped' : ''}`;
-
     const swatch = document.createElement('div');
     swatch.className = 'table-preview-swatch';
     swatch.style.background = `radial-gradient(circle, ${theme.feltInner}, ${theme.feltOuter})`;
     swatch.style.borderColor = theme.woodStops[0];
-
     const head = document.createElement('div');
     head.className = 'shop-item-head';
     head.innerHTML = `<span class="shop-item-name">${theme.name}</span><span>${
       equipped ? '✅ Đang dùng' : unlocked ? 'Đã sở hữu' : `💰 ${theme.price} Xu`
     }</span>`;
-
     const desc = document.createElement('div');
     desc.className = 'shop-item-desc';
     desc.textContent = theme.desc;
-
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `hud-btn ${equipped ? '' : 'primary'}`;
@@ -1137,50 +1479,26 @@ function renderShop(): void {
         : `Mua (${theme.price} Xu)`;
     btn.disabled = equipped;
     btn.addEventListener('click', () => {
-      const wasUnlocked = prof.unlockedTables.includes(themeId);
       const res = profileMgr.buyOrEquipTable(themeId);
       if (!res.ok) {
         showFeedback(shopToast, res.reason ?? 'Không thể mua.', true);
-        showToast('Không đủ Xu', res.reason ?? '', 'foul', 3000);
         return;
       }
       game.setTableTheme(themeId);
-      const msg = wasUnlocked
-        ? `Đã đổi bàn thành ${theme.name}!`
-        : `Đã mở khóa & đổi bàn ${theme.name}!`;
-      showFeedback(shopToast, msg);
-      showToast('Đổi bàn thành công', msg, 'success', 2800);
+      showFeedback(shopToast, `Đã đổi bàn thành ${theme.name}!`);
+      showToast('Đổi màu bàn', theme.name, 'success', 2600);
       renderShop();
     });
-
     card.append(swatch, head, desc, btn);
     shopTablesGrid.appendChild(card);
   });
 }
 
-// ================= Leaderboard Sorting =================
+// ================= Leaderboard =================
 
 function getWinRate(entry: LeaderboardEntry): number {
   const total = entry.wins + entry.losses;
   return total > 0 ? Math.round((entry.wins / total) * 100) : 0;
-}
-
-function syncLbSortPills(): void {
-  const labelMap: Record<LbSortKey, string> = {
-    elo: 'Điểm ELO',
-    wins: 'Trận thắng',
-    winrate: 'Tỉ lệ %',
-    streak: 'Chuỗi 🔥',
-  };
-  const arrow = lbSortDir === 'desc' ? ' ↓' : ' ↑';
-  leaderboardModal
-    .querySelectorAll<HTMLButtonElement>('.sort-pill[data-lb-sort]')
-    .forEach((btn) => {
-      const key = btn.dataset.lbSort as LbSortKey;
-      const active = key === lbSortKey;
-      btn.classList.toggle('active', active);
-      btn.textContent = labelMap[key] + (active ? arrow : '');
-    });
 }
 
 function renderLeaderboardRows(): void {
@@ -1195,22 +1513,18 @@ function renderLeaderboardRows(): void {
     return lbSortDir === 'desc' ? -diff : diff;
   });
 
-  syncLbSortPills();
   leaderboardTbody.innerHTML = '';
-
   sorted.forEach((entry, idx) => {
     const tr = document.createElement('tr');
     if (entry.id === latest.id) tr.className = 'me-row';
-    const rankLabel =
-      idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : String(idx + 1);
+    const rankLabel = idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : String(idx + 1);
     const wr = getWinRate(entry);
-    const wrClass = wr >= 65 ? 'high' : wr >= 45 ? 'mid' : '';
     tr.innerHTML = `
       <td>${rankLabel}</td>
       <td>${entry.name}${entry.id === latest.id ? ' <small style="color:#fde047">(Bạn)</small>' : ''}</td>
       <td><strong style="font-family:var(--font-mono)">${entry.elo}</strong></td>
       <td>${entry.wins} / ${entry.losses}</td>
-      <td><span class="winrate-chip ${wrClass}">${wr}%</span></td>
+      <td><span class="winrate-chip ${wr >= 65 ? 'high' : wr >= 45 ? 'mid' : ''}">${wr}%</span></td>
       <td>${entry.streak > 0 ? `🔥 ${entry.streak}` : '-'}</td>
     `;
     leaderboardTbody.appendChild(tr);
@@ -1224,21 +1538,17 @@ async function openLeaderboardModal(): Promise<void> {
   leaderboardTbody.innerHTML =
     '<tr><td colspan="6" style="text-align:center;color:#9eb0a9">Đang tải bảng xếp hạng...</td></tr>';
   showModal(leaderboardModal);
-
   await profileMgr.syncProfileToServer();
   const data = await profileMgr.fetchLeaderboard();
   const latest = profileMgr.getProfile();
   profileStats.textContent = `ELO: ${latest.elo} • Thắng: ${latest.wins} • Thua: ${latest.losses} • Thắng AI: ${latest.aiWins}`;
-
   if (!data) {
     leaderboardTbody.innerHTML =
       '<tr><td colspan="6" style="text-align:center;color:#fca5a5">Không thể kết nối máy chủ xếp hạng.</td></tr>';
     return;
   }
-
   cachedLeaderboard = data.leaderboard;
   renderLeaderboardRows();
-
   if (data.recentMatches.length > 0) {
     recentMatchesWrap.classList.remove('hidden');
     recentMatchesList.innerHTML = '';
@@ -1252,13 +1562,12 @@ async function openLeaderboardModal(): Promise<void> {
   }
 }
 
-// ================= Online Lobby Helper =================
-
 async function openOnlineLobby(): Promise<void> {
   const prof = profileMgr.getProfile();
   onlineNameInput.value = prof.name;
   onlineEloDisplay.textContent = `${prof.elo} ELO`;
   onlineFeedback.classList.add('hidden');
+  refreshProfileDisplays();
   showModal(onlineModal);
   try {
     await network.connect(prof);
@@ -1269,164 +1578,171 @@ async function openOnlineLobby(): Promise<void> {
 
 // ================= Event Bindings =================
 
-// Custom Mode Dropdown
-btnModeTrigger.addEventListener('click', (e) => {
-  e.stopPropagation();
-  const opening = modeMenu.classList.contains('hidden');
-  if (opening) {
-    modeDropdown.classList.add('open');
-    modeMenu.classList.remove('hidden');
-    btnModeTrigger.setAttribute('aria-expanded', 'true');
-  } else {
-    closeModeMenu();
-  }
-});
-
-modeMenu.querySelectorAll<HTMLButtonElement>('.mode-option').forEach((opt) => {
-  opt.addEventListener('click', () => {
-    const val = opt.dataset.value ?? 'pvp';
-    syncModeDropdownUI(val);
-    closeModeMenu();
-    selectMode.dispatchEvent(new Event('change'));
-  });
-});
-
-const onDocClick = (e: MouseEvent) => {
-  if (!modeDropdown.contains(e.target as Node)) {
-    closeModeMenu();
-  }
-  if (!tableModelDropdown.contains(e.target as Node)) {
-    closeTableModelMenu();
-  }
-};
-document.addEventListener('click', onDocClick);
-
-// Table Model HUD Dropdown
-btnTableModelTrigger.addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (btnTableModelTrigger.disabled) return;
-  closeModeMenu();
-  const opening = tableModelMenu.classList.contains('hidden');
-  if (opening) {
-    tableModelDropdown.classList.add('open');
-    tableModelMenu.classList.remove('hidden');
-    btnTableModelTrigger.setAttribute('aria-expanded', 'true');
-  } else {
-    closeTableModelMenu();
-  }
-});
-
-// Shop Filter & Sort bindings
-shopModal
-  .querySelectorAll<HTMLButtonElement>('[data-model-sort]')
-  .forEach((btn) => {
-    btn.addEventListener('click', () => {
-      modelSort = (btn.dataset.modelSort as ModelSortKey) ?? 'default';
-      shopModal
-        .querySelectorAll('[data-model-sort]')
-        .forEach((el) => el.classList.toggle('active', el === btn));
-      renderShop();
-    });
-  });
-shopModal
-  .querySelectorAll<HTMLButtonElement>('[data-shop-filter]')
-  .forEach((btn) => {
-    btn.addEventListener('click', () => {
-      shopFilter = (btn.dataset.shopFilter as ShopFilter) ?? 'all';
-      shopModal
-        .querySelectorAll('[data-shop-filter]')
-        .forEach((el) => el.classList.toggle('active', el === btn));
-      renderShop();
-    });
-  });
-
-shopModal
-  .querySelectorAll<HTMLButtonElement>('[data-cue-sort]')
-  .forEach((btn) => {
-    btn.addEventListener('click', () => {
-      cueSort = (btn.dataset.cueSort as CueSortKey) ?? 'default';
-      shopModal
-        .querySelectorAll('[data-cue-sort]')
-        .forEach((el) => el.classList.toggle('active', el === btn));
-      renderShop();
-    });
-  });
-
-shopModal
-  .querySelectorAll<HTMLButtonElement>('[data-table-sort]')
-  .forEach((btn) => {
-    btn.addEventListener('click', () => {
-      tableSort = (btn.dataset.tableSort as TableSortKey) ?? 'default';
-      shopModal
-        .querySelectorAll('[data-table-sort]')
-        .forEach((el) => el.classList.toggle('active', el === btn));
-      renderShop();
-    });
-  });
-
-// Leaderboard Sort bindings (pills + clickable column headers)
-leaderboardModal
-  .querySelectorAll<HTMLElement>('[data-lb-sort]')
-  .forEach((el) => {
-    el.addEventListener('click', () => {
-      const key = el.dataset.lbSort as LbSortKey;
-      if (lbSortKey === key) {
-        lbSortDir = lbSortDir === 'desc' ? 'asc' : 'desc';
-      } else {
-        lbSortKey = key;
-        lbSortDir = 'desc';
-      }
-      renderLeaderboardRows();
-    });
-  });
-
-// Modals close
-document.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const id = btn.dataset.close;
-    if (id) {
-      const el = document.getElementById(id);
-      if (el) hideModal(el);
-    }
-  });
-});
-
-for (const modal of [onlineModal, shopModal, leaderboardModal, rulesModal]) {
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) hideModal(modal);
-  });
-}
-
-selectMode.addEventListener('change', () => {
-  const val = selectMode.value;
-  syncModeDropdownUI(val);
-  if (val === 'online') {
-    void openOnlineLobby();
-    return;
-  }
-  if (game.getState().mode === 'online') {
-    network.send({ type: 'leave_room' });
-    game.setTableModel(profileMgr.getProfile().equippedTableModel, true);
-  }
-  if (val === 'pvp') {
-    game.setGameMode('pvp');
-    showToast('Chế độ 2 Người', 'Chơi luân phiên trên cùng thiết bị', 'info', 2400);
-  } else if (val.startsWith('ai-')) {
-    const diff = val.replace('ai-', '') as AIDifficulty;
-    const label = diff === 'hard' ? 'Khó' : diff === 'medium' ? 'Vừa' : 'Dễ';
-    game.setGameMode('ai', diff);
-    showToast(`Đấu Máy (${label})`, 'Ván mới đã sẵn sàng — bạn phá bi trước!', 'success', 2600);
-  }
-});
-
-btnOnline.addEventListener('click', () => void openOnlineLobby());
-btnShop.addEventListener('click', () => {
+// Lobby header buttons
+lobbyBtnOnline.addEventListener('click', () => void openOnlineLobby());
+lobbyBtnShop.addEventListener('click', () => {
   shopToast.classList.add('hidden');
   renderShop();
   showModal(shopModal);
 });
-btnLeaderboard.addEventListener('click', () => void openLeaderboardModal());
-btnRules.addEventListener('click', () => showModal(rulesModal));
+lobbyBtnTable.addEventListener('click', () => {
+  shopToast.classList.add('hidden');
+  renderShop();
+  showModal(shopModal);
+});
+lobbyBtnLeaderboard.addEventListener('click', () => void openLeaderboardModal());
+
+// Start variant from setup modal
+btnStartVariant.addEventListener('click', () => {
+  if (setupVariant === 'den') {
+    const scoreMap: Record<number, number> = {};
+    for (const row of denDraftRows) {
+      if (row.ball >= 1 && row.ball <= denDraftBallCount && row.pts > 0) {
+        scoreMap[row.ball] = row.pts;
+      }
+    }
+    if (Object.keys(scoreMap).length === 0) {
+      showToast('Chưa có bi tính điểm', 'Hãy thêm ít nhất 1 bi ăn điểm!', 'foul', 2600);
+      return;
+    }
+    const denConfig: DenConfig = {
+      playerCount: denDraftPlayerCount,
+      ballCount: denDraftBallCount as 9 | 10 | 15,
+      scoreMap,
+      foulPenalty: denDraftFoulPenalty,
+    };
+    game.startVariantGame({ variant: 'den', mode: 'pvp', denConfig });
+    showGameScreen();
+    showToast(
+      `Đánh Đền (${denDraftPlayerCount} Người)`,
+      Object.entries(scoreMap)
+        .map(([b, p]) => `Bi ${b}→${p}đ`)
+        .join(' • '),
+      'gold',
+      3600
+    );
+    return;
+  }
+
+  if (setupVariant === 'card') {
+    game.startVariantGame({
+      variant: 'card',
+      mode: 'pvp',
+      cardConfig: {
+        playerCount: cardDraftPlayerCount,
+        cardsPerPlayer: cardDraftPerPlayer,
+      },
+    });
+    showGameScreen();
+    showToast(
+      `Đã chia ${cardDraftPerPlayer} lá/người!`,
+      'Bấm nút 🃏 Bài ở góc trên phải để xem bài bí mật.',
+      'gold',
+      3800
+    );
+    return;
+  }
+
+  const isAi = setupOpponent.startsWith('ai-');
+  const diff = (isAi ? setupOpponent.replace('ai-', '') : 'medium') as AIDifficulty;
+  game.startVariantGame({
+    variant: setupVariant,
+    mode: isAi ? 'ai' : 'pvp',
+    aiDifficulty: diff,
+    callPocket: setupVariant === '10ball',
+  });
+  showGameScreen();
+});
+
+// Minimalist topbar buttons
+btnBackLobby.addEventListener('click', () => {
+  if (game.getState().mode === 'online') {
+    network.send({ type: 'leave_room' });
+    game.setTableModel(profileMgr.getProfile().equippedTableModel, true);
+  }
+  showLobbyScreen();
+});
+
+btnSettings.addEventListener('click', () => {
+  buildSettingsTableGrid(
+    game.getState().tableModel ?? profileMgr.getProfile().equippedTableModel,
+    game.getState().mode === 'online'
+  );
+  showModal(settingsModal);
+});
+
+btnViewCards.addEventListener('click', () => openCardsModal());
+
+// Unified Settings actions
+btnSettingsLobby.addEventListener('click', () => {
+  hideModal(settingsModal);
+  if (game.getState().mode === 'online') {
+    network.send({ type: 'leave_room' });
+    game.setTableModel(profileMgr.getProfile().equippedTableModel, true);
+  }
+  showLobbyScreen();
+});
+
+btnOnline.addEventListener('click', () => {
+  hideModal(settingsModal);
+  void openOnlineLobby();
+});
+btnShop.addEventListener('click', () => {
+  hideModal(settingsModal);
+  shopToast.classList.add('hidden');
+  renderShop();
+  showModal(shopModal);
+});
+btnLeaderboard.addEventListener('click', () => {
+  hideModal(settingsModal);
+  void openLeaderboardModal();
+});
+btnRules.addEventListener('click', () => {
+  hideModal(settingsModal);
+  showModal(rulesModal);
+});
+
+btnNewGame.addEventListener('click', () => {
+  hideModal(settingsModal);
+  game.resetGame();
+  showToast('Ván mới', 'Đã xếp lại bi chuẩn!', 'info', 2200);
+});
+btnPlayAgain.addEventListener('click', () => game.resetGame());
+btnGameOverLobby.addEventListener('click', () => showLobbyScreen());
+
+btnRematchOnline.addEventListener('click', () => {
+  network.send({ type: 'rematch' });
+  btnRematchOnline.textContent = 'Đã gửi lời mời tái đấu...';
+  btnRematchOnline.disabled = true;
+});
+
+btnExitGameOver.addEventListener('click', () => {
+  network.send({ type: 'leave_room' });
+  hideModal(gameOverModal);
+  game.setTableModel(profileMgr.getProfile().equippedTableModel, true);
+  showLobbyScreen();
+});
+
+btnLeaveOnline.addEventListener('click', () => {
+  hideModal(settingsModal);
+  network.send({ type: 'leave_room' });
+  game.setTableModel(profileMgr.getProfile().equippedTableModel, true);
+  showLobbyScreen();
+});
+
+btnCallPocket.addEventListener('click', () => {
+  const next = !game.getCallPocketRule();
+  game.setCallPocketRule(next);
+  showToast(next ? 'Bật Chỉ lỗ Bi chốt' : 'Tắt Chỉ lỗ Bi chốt', '', next ? 'gold' : 'info', 2200);
+});
+
+btnMute.addEventListener('click', () => {
+  const muted = game.toggleMute();
+  muteText.textContent = muted ? 'Âm thanh: Tắt' : 'Âm thanh: Bật';
+  btnMute.setAttribute('aria-pressed', String(muted));
+  const dot = btnMute.querySelector('.status-dot');
+  if (dot) dot.classList.toggle('on', !muted);
+});
 
 // Fullscreen toggle for mobile browsers
 const syncFullscreenLabel = () => {
@@ -1438,71 +1754,81 @@ if (!document.fullscreenEnabled) {
   btnFullscreen.classList.add('hidden');
 } else {
   btnFullscreen.addEventListener('click', () => {
-    if (document.fullscreenElement) {
-      document.exitFullscreen().catch(() => {});
-    } else {
-      document.documentElement.requestFullscreen().catch(() => {});
-    }
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else document.documentElement.requestFullscreen().catch(() => {});
   });
   document.addEventListener('fullscreenchange', syncFullscreenLabel);
 }
 
-const onViewportResize = () => syncPowerBar(lastPower);
-window.addEventListener('resize', onViewportResize);
-window.addEventListener('orientationchange', onViewportResize);
-
-btnNewGame.addEventListener('click', () => {
-  game.resetGame();
-  showToast('Ván mới', 'Đã xếp lại 15 bi chuẩn — Cơ Phá đã sẵn sàng!', 'info', 2400);
+// Shop filter/sort
+shopModal.querySelectorAll<HTMLButtonElement>('[data-shop-filter]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    shopFilter = (btn.dataset.shopFilter as ShopFilter) ?? 'all';
+    shopModal.querySelectorAll('[data-shop-filter]').forEach((el) => el.classList.toggle('active', el === btn));
+    renderShop();
+  });
 });
-btnPlayAgain.addEventListener('click', () => game.resetGame());
-
-btnRematchOnline.addEventListener('click', () => {
-  network.send({ type: 'rematch' });
-  btnRematchOnline.textContent = 'Đã gửi lời mời tái đấu...';
-  btnRematchOnline.disabled = true;
+shopModal.querySelectorAll<HTMLButtonElement>('[data-cue-sort]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    cueSort = (btn.dataset.cueSort as CueSortKey) ?? 'default';
+    shopModal.querySelectorAll('[data-cue-sort]').forEach((el) => el.classList.toggle('active', el === btn));
+    renderShop();
+  });
 });
-
-btnExitGameOver.addEventListener('click', () => {
-  network.send({ type: 'leave_room' });
-  hideModal(gameOverModal);
-  syncModeDropdownUI('pvp');
-  game.setTableModel(profileMgr.getProfile().equippedTableModel, true);
-  game.setGameMode('pvp');
+shopModal.querySelectorAll<HTMLButtonElement>('[data-model-sort]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    modelSort = (btn.dataset.modelSort as ModelSortKey) ?? 'default';
+    shopModal.querySelectorAll('[data-model-sort]').forEach((el) => el.classList.toggle('active', el === btn));
+    renderShop();
+  });
 });
-
-btnLeaveOnline.addEventListener('click', () => {
-  network.send({ type: 'leave_room' });
-  syncModeDropdownUI('pvp');
-  game.setTableModel(profileMgr.getProfile().equippedTableModel, true);
-  game.setGameMode('pvp');
-});
-
-btnCallPocket.addEventListener('click', () => {
-  const next = !game.getCallPocketRule();
-  game.setCallPocketRule(next);
-  showToast(
-    next ? 'Bật Chỉ lỗ Bi 8' : 'Tắt Chỉ lỗ Bi 8',
-    next
-      ? 'Khi còn bi số 8, hãy click trực tiếp vào 1 trong 6 lỗ trước khi bắn.'
-      : 'Đưa bi số 8 vào bất kỳ lỗ nào hợp lệ để thắng.',
-    next ? 'gold' : 'info',
-    2800
-  );
+shopModal.querySelectorAll<HTMLButtonElement>('[data-table-sort]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    tableSort = (btn.dataset.tableSort as TableSortKey) ?? 'default';
+    shopModal.querySelectorAll('[data-table-sort]').forEach((el) => el.classList.toggle('active', el === btn));
+    renderShop();
+  });
 });
 
-btnMute.addEventListener('click', () => {
-  const muted = game.toggleMute();
-  muteText.textContent = muted ? 'Âm thanh: Tắt' : 'Âm thanh: Bật';
-  btnMute.setAttribute('aria-pressed', String(muted));
-  const dot = btnMute.querySelector('.status-dot');
-  if (dot) dot.classList.toggle('on', !muted);
+// Leaderboard sort
+leaderboardModal.querySelectorAll<HTMLElement>('[data-lb-sort]').forEach((el) => {
+  el.addEventListener('click', () => {
+    const key = el.dataset.lbSort as LbSortKey;
+    if (lbSortKey === key) lbSortDir = lbSortDir === 'desc' ? 'asc' : 'desc';
+    else {
+      lbSortKey = key;
+      lbSortDir = 'desc';
+    }
+    renderLeaderboardRows();
+  });
 });
+
+// Generic modal close
+document.querySelectorAll<HTMLButtonElement>('[data-close]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const el = btn.dataset.close ? document.getElementById(btn.dataset.close) : null;
+    if (el) hideModal(el);
+  });
+});
+for (const modal of [
+  variantSetupModal,
+  settingsModal,
+  cardsModal,
+  onlineModal,
+  shopModal,
+  leaderboardModal,
+  rulesModal,
+]) {
+  modal.addEventListener('click', (e) => {
+    if (e.target === modal) hideModal(modal);
+  });
+}
 
 // Online lobby actions
 onlineNameInput.addEventListener('change', () => {
   const updated = profileMgr.setName(onlineNameInput.value);
   game.setLocalPlayerName(updated.name);
+  refreshProfileDisplays();
   network.send({
     type: 'hello',
     playerId: updated.id,
@@ -1511,15 +1837,14 @@ onlineNameInput.addEventListener('change', () => {
     tableModel: updated.equippedTableModel,
   });
 });
-
 btnSaveName.addEventListener('click', async () => {
   const updated = profileMgr.setName(profileNameInput.value);
   game.setLocalPlayerName(updated.name);
+  refreshProfileDisplays();
   await profileMgr.syncProfileToServer();
-  showToast('Đã lưu tên cơ thủ', `Tên mới: ${updated.name}`, 'success', 2600);
+  showToast('Đã lưu tên cơ thủ', updated.name, 'success', 2400);
   void openLeaderboardModal();
 });
-
 btnQuickMatch.addEventListener('click', async () => {
   const updated = profileMgr.setName(onlineNameInput.value);
   game.setLocalPlayerName(updated.name);
@@ -1530,14 +1855,12 @@ btnQuickMatch.addEventListener('click', async () => {
     showFeedback(onlineFeedback, 'Chưa kết nối được máy chủ Online.', true);
   }
 });
-
 btnCancelQueue.addEventListener('click', () => {
   network.send({ type: 'cancel_queue' });
   btnQuickMatch.classList.remove('hidden');
   btnCancelQueue.classList.add('hidden');
   onlineFeedback.classList.add('hidden');
 });
-
 btnCreateRoom.addEventListener('click', async () => {
   const updated = profileMgr.setName(onlineNameInput.value);
   game.setLocalPlayerName(updated.name);
@@ -1548,17 +1871,14 @@ btnCreateRoom.addEventListener('click', async () => {
     showFeedback(onlineFeedback, 'Chưa kết nối được máy chủ Online.', true);
   }
 });
-
 btnCopyRoom.addEventListener('click', () => {
   const code = createdRoomCode.textContent?.trim() ?? '';
   if (code && navigator.clipboard) {
     void navigator.clipboard.writeText(code);
     btnCopyRoom.textContent = 'Đã chép!';
-    showToast('Đã sao chép mã phòng', `Mã: ${code}`, 'success', 2200);
     window.setTimeout(() => (btnCopyRoom.textContent = 'Sao chép'), 1500);
   }
 });
-
 btnJoinRoom.addEventListener('click', async () => {
   const code = joinRoomInput.value.trim().toUpperCase();
   if (code.length < 4) {
@@ -1575,12 +1895,12 @@ btnJoinRoom.addEventListener('click', async () => {
   }
 });
 
-// 3-Cue Bag Switcher
+// 3-Cue Bag
 btnCuePlay.addEventListener('click', () => game.setCueType('play'));
 btnCueBreak.addEventListener('click', () => game.setCueType('break'));
 btnCueJump.addEventListener('click', () => game.setCueType('jump'));
 
-// Spin Pad & Big 3D Spin Popover
+// Spin Pad & Backdrop-Locked Spin Popover
 spinBall.addEventListener('click', () => openSpinPopover());
 spinBall.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') {
@@ -1589,11 +1909,48 @@ spinBall.addEventListener('keydown', (e) => {
   }
 });
 btnOpenSpin.addEventListener('click', () => {
-  if (spinPopover.classList.contains('hidden')) openSpinPopover();
+  if (spinModalBackdrop.classList.contains('hidden')) openSpinPopover();
   else closeSpinPopover();
 });
 btnCloseSpinPopover.addEventListener('click', () => closeSpinPopover());
 btnDoneSpin.addEventListener('click', () => closeSpinPopover());
+
+// Lock ALL background touches/clicks/scrolls while spin popover is open
+// Only dismiss on full click/tap on the backdrop (never leak drag-move onto canvas below)
+let backdropPressTarget: EventTarget | null = null;
+spinModalBackdrop.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  backdropPressTarget = e.target;
+});
+spinModalBackdrop.addEventListener('pointermove', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+});
+spinModalBackdrop.addEventListener('pointerup', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (backdropPressTarget === spinModalBackdrop && e.target === spinModalBackdrop) {
+    closeSpinPopover();
+  }
+  backdropPressTarget = null;
+});
+spinModalBackdrop.addEventListener('pointercancel', (e) => {
+  e.stopPropagation();
+  backdropPressTarget = null;
+});
+spinModalBackdrop.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  },
+  { passive: false }
+);
+spinPopover.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  backdropPressTarget = null;
+});
 
 let bigSpinDragging = false;
 function updateBigSpinFromPointer(e: PointerEvent): void {
@@ -1603,7 +1960,6 @@ function updateBigSpinFromPointer(e: PointerEvent): void {
   const maxR = rect.width * 0.39;
   game.setSpin({ x: (e.clientX - cx) / maxR, y: -(e.clientY - cy) / maxR });
 }
-
 bigSpinBall.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 && e.pointerType !== 'touch') return;
   bigSpinDragging = true;
@@ -1630,28 +1986,25 @@ const onGlobalKeyDown = (e: KeyboardEvent) => {
   }
   const key = e.key.toLowerCase();
   if (key === 'e' || key === 's') {
-    if (spinPopover.classList.contains('hidden')) openSpinPopover();
+    if (gameScreen.classList.contains('hidden')) return;
+    if (spinModalBackdrop.classList.contains('hidden')) openSpinPopover();
     else closeSpinPopover();
   } else if (e.key === 'Escape') {
     closeSpinPopover();
-    closeModeMenu();
-    closeTableModelMenu();
+    hideModal(settingsModal);
+    hideModal(variantSetupModal);
+    hideModal(cardsModal);
   }
 };
 window.addEventListener('keydown', onGlobalKeyDown);
-
-canvas.addEventListener('pointerdown', () => closeSpinPopover());
 
 // Power Bar
 let barDragging = false;
 function computeBarPower(e: PointerEvent): number {
   const rect = powerTrack.getBoundingClientRect();
-  if (isPowerBarHorizontal()) {
-    return clamp((e.clientX - rect.left) / rect.width, 0, 1);
-  }
+  if (isPowerBarHorizontal()) return clamp((e.clientX - rect.left) / rect.width, 0, 1);
   return clamp((e.clientY - rect.top) / rect.height, 0, 1);
 }
-
 powerTrack.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 && e.pointerType !== 'touch') return;
   closeSpinPopover();
@@ -1674,7 +2027,7 @@ powerTrack.addEventListener('pointercancel', () => {
   game.cancelCharge();
 });
 
-// Fine aim scrub slider (continuous smooth micro-adjustment)
+// Fine aim scrub slider
 let aimDragging = false;
 let aimLastX = 0;
 let aimTotalDx = 0;
@@ -1684,28 +2037,20 @@ let aimDeltaFadeTimer: number | null = null;
 
 function setAimDeltaReadout(rad: number, active: boolean): void {
   const deg = (rad * 180) / Math.PI;
-  const sign = deg > 0.05 ? '+' : '';
-  fineAimDelta.textContent = `${sign}${deg.toFixed(1)}°`;
+  fineAimDelta.textContent = `${deg > 0.05 ? '+' : ''}${deg.toFixed(1)}°`;
   fineAimDelta.classList.toggle('active', active);
   fineAimSlider.setAttribute('aria-valuenow', String(Math.round(deg)));
 }
-
 function scheduleAimDeltaReset(): void {
-  if (aimDeltaFadeTimer !== null) {
-    window.clearTimeout(aimDeltaFadeTimer);
-  }
+  if (aimDeltaFadeTimer !== null) window.clearTimeout(aimDeltaFadeTimer);
   aimDeltaFadeTimer = window.setTimeout(() => {
     aimAccumRad = 0;
     setAimDeltaReadout(0, false);
     aimDeltaFadeTimer = null;
   }, 700);
 }
-
 function nudgeFineAim(deltaRad: number, tickPx: number): void {
-  if (aimDeltaFadeTimer !== null) {
-    window.clearTimeout(aimDeltaFadeTimer);
-    aimDeltaFadeTimer = null;
-  }
+  if (aimDeltaFadeTimer !== null) window.clearTimeout(aimDeltaFadeTimer);
   game.adjustAimAngle(deltaRad);
   aimAccumRad += deltaRad;
   aimTickOffset = (aimTickOffset + tickPx) % 700;
@@ -1717,10 +2062,7 @@ function nudgeFineAim(deltaRad: number, tickPx: number): void {
 fineAimSlider.addEventListener('pointerdown', (e) => {
   if (e.button !== 0 && e.pointerType !== 'touch') return;
   closeSpinPopover();
-  if (aimDeltaFadeTimer !== null) {
-    window.clearTimeout(aimDeltaFadeTimer);
-    aimDeltaFadeTimer = null;
-  }
+  if (aimDeltaFadeTimer !== null) window.clearTimeout(aimDeltaFadeTimer);
   aimDragging = true;
   aimLastX = e.clientX;
   aimTotalDx = 0;
@@ -1729,27 +2071,20 @@ fineAimSlider.addEventListener('pointerdown', (e) => {
   setAimDeltaReadout(0, true);
   fineAimSlider.setPointerCapture(e.pointerId);
 });
-
 fineAimSlider.addEventListener('pointermove', (e) => {
   if (!aimDragging) return;
   const dx = e.clientX - aimLastX;
   aimLastX = e.clientX;
   aimTotalDx += dx;
-
-  const sensitivity = e.shiftKey ? 0.0008 : 0.0026;
-  const deltaRad = dx * sensitivity;
+  const deltaRad = dx * (e.shiftKey ? 0.0008 : 0.0026);
   game.adjustAimAngle(deltaRad);
   aimAccumRad += deltaRad;
-
   aimTickOffset = (aimTickOffset + dx) % 700;
   fineAimTicks.style.backgroundPosition = `${aimTickOffset.toFixed(1)}px 0`;
-
   const maxShift = Math.max(12, fineAimSlider.clientWidth * 0.5 - 12);
-  const clampedShift = clamp(aimTotalDx, -maxShift, maxShift);
-  fineAimThumb.style.transform = `translateX(calc(-50% + ${clampedShift.toFixed(1)}px))`;
+  fineAimThumb.style.transform = `translateX(calc(-50% + ${clamp(aimTotalDx, -maxShift, maxShift).toFixed(1)}px))`;
   setAimDeltaReadout(aimAccumRad, true);
 });
-
 const endFineAimDrag = (e: PointerEvent, allowTapNudge: boolean) => {
   if (!aimDragging) return;
   if (allowTapNudge && Math.abs(aimTotalDx) < 3) {
@@ -1762,41 +2097,35 @@ const endFineAimDrag = (e: PointerEvent, allowTapNudge: boolean) => {
   fineAimThumb.style.transform = 'translateX(-50%)';
   scheduleAimDeltaReset();
 };
-
 fineAimSlider.addEventListener('pointerup', (e) => endFineAimDrag(e, true));
 fineAimSlider.addEventListener('pointercancel', (e) => endFineAimDrag(e, false));
-
 fineAimSlider.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
     const dir = Math.sign(e.deltaY);
-    if (dir === 0) return;
-    const stepRad = e.shiftKey ? 0.0008 : 0.0025;
-    nudgeFineAim(dir * stepRad, dir * 4);
+    if (dir !== 0) nudgeFineAim(dir * (e.shiftKey ? 0.0008 : 0.0025), dir * 4);
   },
   { passive: false }
 );
-
 fineAimSlider.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
     e.preventDefault();
     e.stopPropagation();
     const dir = e.key === 'ArrowLeft' ? -1 : 1;
-    const stepRad = e.shiftKey ? 0.001 : 0.003;
-    nudgeFineAim(dir * stepRad, dir * 5);
+    nudgeFineAim(dir * (e.shiftKey ? 0.001 : 0.003), dir * 5);
   }
 });
 
-// Clean teardown across Vite HMR reloads so duplicate animation loops never stack
+const onViewportResize = () => syncPowerBar(lastPower);
+window.addEventListener('resize', onViewportResize);
+window.addEventListener('orientationchange', onViewportResize);
+
+// Clean teardown across Vite HMR reloads
 const cleanupApp = () => {
-  if (aimDeltaFadeTimer !== null) {
-    window.clearTimeout(aimDeltaFadeTimer);
-    aimDeltaFadeTimer = null;
-  }
+  if (aimDeltaFadeTimer !== null) window.clearTimeout(aimDeltaFadeTimer);
   game.destroy();
   network.disconnect();
-  document.removeEventListener('click', onDocClick);
   document.removeEventListener('fullscreenchange', syncFullscreenLabel);
   window.removeEventListener('resize', onViewportResize);
   window.removeEventListener('orientationchange', onViewportResize);
@@ -1805,8 +2134,4 @@ const cleanupApp = () => {
 winRef.__billiardCleanup = cleanupApp;
 
 const hot = (import.meta as unknown as { hot?: { dispose(cb: () => void): void } }).hot;
-if (hot) {
-  hot.dispose(() => {
-    cleanupApp();
-  });
-}
+if (hot) hot.dispose(() => cleanupApp());

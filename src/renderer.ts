@@ -21,7 +21,7 @@ import {
 } from './constants';
 import { clamp, IDENTITY_QUAT, quatToBasis } from './math';
 import { computeAimRay, computeJumpPreview, computeSquirtAngle } from './physics';
-import { isLegalTargetBall, isPlayerOnEightBall } from './rules';
+import { getLowestRemainingBallId, isLegalTargetBall, isPlayerOnEightBall } from './rules';
 import type {
   Ball,
   CueSkinId,
@@ -564,12 +564,70 @@ export class PoolRenderer {
     const activeBalls = opts.balls
       .filter((b) => !b.pocketed)
       .sort((a, b) => (a.z ?? 0) - (b.z ?? 0));
+    const lowestTargetId =
+      (opts.state.variant === '9ball' ||
+        opts.state.variant === '10ball' ||
+        opts.state.variant === 'den') &&
+      (opts.state.phase === 'AIMING' || opts.state.phase === 'CHARGING')
+        ? getLowestRemainingBallId(opts.balls)
+        : null;
+    const denScoreMap =
+      opts.state.variant === 'den' ? opts.state.denConfig?.scoreMap : undefined;
+
     for (const ball of activeBalls) {
       const z = ball.z ?? 0;
       const liftX = ball.pos.x - z * 0.08;
       const liftY = ball.pos.y - z * 0.36;
       const liftR = ball.radius * (1 + z / 210);
+
+      // Subtle golden halo on scoring balls in Đánh Đền mode
+      const scorePts = denScoreMap ? denScoreMap[ball.id] ?? 0 : 0;
+      if (scorePts > 0 && !ball.isCue) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(liftX, liftY, liftR + 3.5, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Pulsing target ring on lowest-numbered ball in 9-Ball / 10-Ball / Đánh Đền
+      if (lowestTargetId !== null && ball.id === lowestTargetId && !ball.isCue) {
+        const pulse = 0.5 + 0.5 * Math.sin(opts.timeSec * 5.2);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(liftX, liftY, liftR + 5 + pulse * 3, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(56, 189, 248, ${0.42 + pulse * 0.45})`;
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       this.drawBall(ctx, ball, liftX, liftY, liftR);
+
+      // Crisp "+Nđ" pill floating just above each scoring ball in Đánh Đền mode
+      if (scorePts > 0 && !ball.isCue) {
+        ctx.save();
+        const tag = `+${scorePts}đ`;
+        ctx.font = '800 9.5px "JetBrains Mono", "Segoe UI", sans-serif';
+        const tw = Math.max(22, ctx.measureText(tag).width + 7);
+        const th = 13;
+        const tx = liftX - tw * 0.5;
+        const ty = liftY - liftR - 15;
+        this.drawRoundedRect(ctx, tx, ty, tw, th, 6.5);
+        ctx.fillStyle = 'rgba(18, 15, 6, 0.9)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#fde047';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tag, liftX, ty + th * 0.5 + 0.5);
+        ctx.restore();
+      }
     }
 
     // High-speed collision spark rings

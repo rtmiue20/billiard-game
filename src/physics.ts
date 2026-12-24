@@ -281,6 +281,10 @@ export function stepPhysics(
             if (ball.isEight) {
               events.eightPocketId = pocket.id;
             }
+            if (!events.pocketedByPocket) {
+              events.pocketedByPocket = {};
+            }
+            events.pocketedByPocket[ball.id] = pocket.id;
             ball.pocketAnim = {
               pocketPos: { x: pocket.pos.x, y: pocket.pos.y },
               startPos: { x: ball.pos.x, y: ball.pos.y },

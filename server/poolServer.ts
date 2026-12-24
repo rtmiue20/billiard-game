@@ -637,7 +637,7 @@ export class PoolServerController {
         let eloResult: EloResultPayload | undefined;
         if (
           resolution.nextState.phase === 'GAME_OVER' &&
-          resolution.nextState.winner &&
+          (resolution.nextState.winner === 1 || resolution.nextState.winner === 2) &&
           room.clients[1] &&
           room.clients[2]
         ) {

@@ -47,7 +47,8 @@ import {
   resolveTimeoutFoul,
 } from './rules';
 import {
-  createRackBalls,
+  createRackForVariant,
+  dealSecretCards,
   findSafeSpot,
   getCushions,
   getPockets,
@@ -56,14 +57,18 @@ import {
 import type {
   AIDifficulty,
   Ball,
+  CardPoolConfig,
   CueSkinId,
   CueSpin,
   CueType,
   CushionSegment,
+  DenConfig,
   FloatingTextFX,
   GameMode,
   GameState,
+  GameVariant,
   ImpactSparkFX,
+  PlayerId,
   Pocket,
   PocketFlashFX,
   ShotEvents,
@@ -79,7 +84,7 @@ export interface GameHooks {
   onPowerChange?: (power: number, isCharging: boolean) => void;
   onSpinChange?: (spin: CueSpin) => void;
   onCueTypeChange?: (cueType: CueType, snookered: boolean) => void;
-  onTimerTick?: (timeLeft: number | null, currentPlayer: 1 | 2) => void;
+  onTimerTick?: (timeLeft: number | null, currentPlayer: PlayerId) => void;
   onLocalMatchEnd?: (won: boolean, mode: GameMode, aiDifficulty: AIDifficulty) => void;
   onOnlineAim?: (
     aimAngle: number,
@@ -112,9 +117,13 @@ export class PoolGame {
   private hooks: GameHooks;
 
   private mode: GameMode = 'pvp';
+  private variant: GameVariant = '8ball';
+  private denConfig?: DenConfig;
+  private cardConfig?: CardPoolConfig;
   private aiDifficulty: AIDifficulty = 'medium';
   private localSeat: 1 | 2 = 1;
   private callPocketRule = false;
+  private inputLocked = false;
   private tableTheme: TableThemeId = 'emerald';
   private tableModel: TableModelId = 'aplus';
   private localCueSkin: CueSkinId = 'classic';
@@ -179,7 +188,9 @@ export class PoolGame {
     this.state = createInitialGameState(this.mode, this.aiDifficulty, 'Người chơi 2', {
       tableModel: this.tableModel,
     });
-    this.balls = createRackBalls();
+    this.balls = createRackForVariant(this.variant, {
+      denBallCount: this.denConfig?.ballCount ?? 9,
+    });
 
     this.bindEvents();
     this.emitState();
@@ -264,9 +275,50 @@ export class PoolGame {
     if (this.state.mode !== 'online') {
       this.state.players[1].cueSkin = skinId;
       this.state.players[2].cueSkin = skinId;
+      if (this.state.players[3]) this.state.players[3].cueSkin = skinId;
+      if (this.state.players[4]) this.state.players[4].cueSkin = skinId;
     } else {
       this.state.players[this.localSeat].cueSkin = skinId;
     }
+  }
+
+  public setInputLocked(locked: boolean): void {
+    this.inputLocked = locked;
+    if (locked && (this.isCanvasCharging || this.isTouchAiming || this.isDraggingCueBall || this.isTouchPlacingBall)) {
+      this.isCanvasCharging = false;
+      this.isTouchAiming = false;
+      this.isDraggingCueBall = false;
+      this.isTouchPlacingBall = false;
+      if (this.state.phase === 'CHARGING') {
+        this.state.phase = 'AIMING';
+        this.power = 0;
+        this.chargeSource = null;
+        this.emitPower();
+      }
+    }
+  }
+
+  public startVariantGame(opts: {
+    variant: GameVariant;
+    mode: GameMode;
+    aiDifficulty?: AIDifficulty;
+    denConfig?: DenConfig;
+    cardConfig?: CardPoolConfig;
+    callPocket?: boolean;
+  }): void {
+    this.variant = opts.variant;
+    this.mode = opts.mode;
+    if (opts.aiDifficulty) {
+      this.aiDifficulty = opts.aiDifficulty;
+    }
+    this.denConfig = opts.denConfig;
+    this.cardConfig = opts.cardConfig;
+    if (typeof opts.callPocket === 'boolean') {
+      this.callPocketRule = opts.callPocket;
+    } else if (opts.variant === '10ball') {
+      this.callPocketRule = true;
+    }
+    this.resetGame();
   }
 
   public setLocalPlayerName(name: string): void {
@@ -307,19 +359,42 @@ export class PoolGame {
     }
     this.awaitingOnlineTurnState = false;
     this.localSeat = 1;
+    const isMulti = this.variant === 'den' || this.variant === 'card';
+    const effectiveMode: GameMode = isMulti ? 'pvp' : this.mode;
     const p2Name =
-      this.mode === 'ai' ? getAiPlayerName(this.aiDifficulty) : 'Người chơi 2';
-    const p1Name = this.mode === 'ai' ? this.localPlayerName : 'Người chơi 1';
+      effectiveMode === 'ai' ? getAiPlayerName(this.aiDifficulty) : 'Người chơi 2';
+    const p1Name = effectiveMode === 'ai' ? this.localPlayerName : 'Người chơi 1';
 
-    this.state = createInitialGameState(this.mode, this.aiDifficulty, p2Name, {
+    const playerNames =
+      this.variant === 'den'
+        ? this.denConfig?.playerNames
+        : this.variant === 'card'
+          ? this.cardConfig?.playerNames
+          : undefined;
+    const dealtCards =
+      this.variant === 'card'
+        ? dealSecretCards(
+            this.cardConfig?.playerCount ?? 3,
+            this.cardConfig?.cardsPerPlayer ?? 4
+          )
+        : undefined;
+
+    this.state = createInitialGameState(effectiveMode, this.aiDifficulty, p2Name, {
+      variant: this.variant,
+      playerNames,
+      denConfig: this.variant === 'den' ? this.denConfig : undefined,
+      cardConfig: this.variant === 'card' ? this.cardConfig : undefined,
+      dealtCards,
       p1Name,
-      callPocket8: this.callPocketRule,
+      callPocket8: this.variant === '10ball' ? true : this.callPocketRule,
       p1CueSkin: this.localCueSkin,
       p2CueSkin: this.localCueSkin,
       turnTimeLeft: null,
       tableModel: this.tableModel,
     });
-    this.balls = createRackBalls();
+    this.balls = createRackForVariant(this.variant, {
+      denBallCount: this.denConfig?.ballCount ?? 9,
+    });
     this.aimAngle = 0;
     this.power = 0;
     this.spin = { x: 0, y: 0 };
@@ -506,7 +581,7 @@ export class PoolGame {
       this.sound.playWin();
       this.floatingTexts.push({
         pos: { x: TABLE_CENTER_X, y: TABLE_CENTER_Y - 20 },
-        text: `${this.state.players[this.state.winner!].name} thắng!`,
+        text: `${this.state.players[this.state.winner!]?.name ?? 'Người chơi'} thắng!`,
         color: '#facc15',
         progress: 0,
       });
@@ -598,7 +673,7 @@ export class PoolGame {
   }
 
   public getActiveCueSkin(): CueSkinId {
-    return this.state.players[this.state.currentPlayer].cueSkin ?? this.localCueSkin;
+    return this.state.players[this.state.currentPlayer]?.cueSkin ?? this.localCueSkin;
   }
 
   public getSpin(): CueSpin {
@@ -760,6 +835,7 @@ export class PoolGame {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (this.inputLocked) return;
     if (
       document.activeElement &&
       ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)
@@ -791,7 +867,7 @@ export class PoolGame {
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.sound.unlock();
-    if (this.isOpponentTurn()) return;
+    if (this.inputLocked || this.isOpponentTurn()) return;
 
     if (e.button === 2) {
       this.cancelCharge();
@@ -828,7 +904,7 @@ export class PoolGame {
         }
         this.state.phase = 'AIMING';
         this.state.foulText = null;
-        this.state.statusText = `Lượt của ${this.state.players[this.state.currentPlayer].name}`;
+        this.state.statusText = `Lượt của ${this.state.players[this.state.currentPlayer]?.name ?? 'Người chơi'}`;
         this.cueBallValid = true;
         this.emitState();
       }
@@ -905,7 +981,7 @@ export class PoolGame {
   };
 
   private handlePointerMove = (e: PointerEvent): void => {
-    if (this.isOpponentTurn()) return;
+    if (this.inputLocked || this.isOpponentTurn()) return;
 
     const pt = this.clientToTable(e.clientX, e.clientY);
     const cueBall = this.getCueBall();
@@ -996,7 +1072,7 @@ export class PoolGame {
         }
         this.state.phase = 'AIMING';
         this.state.foulText = null;
-        this.state.statusText = `Lượt của ${this.state.players[this.state.currentPlayer].name}`;
+        this.state.statusText = `Lượt của ${this.state.players[this.state.currentPlayer]?.name ?? 'Người chơi'}`;
         this.cueBallValid = true;
         this.emitState();
       }
@@ -1073,7 +1149,7 @@ export class PoolGame {
     if (!cueBall || cueBall.pocketed) return;
 
     const shooterSkin =
-      this.state.players[this.state.currentPlayer].cueSkin ?? this.localCueSkin;
+      this.state.players[this.state.currentPlayer]?.cueSkin ?? this.localCueSkin;
     const activeType = this.shotCueTypeSnapshot;
     const speed = computeCueShotSpeed(this.shotPowerSnapshot, activeType);
     applyCueShot(cueBall, this.aimAngle, speed, this.shotSpinSnapshot, shooterSkin, activeType);
@@ -1357,6 +1433,25 @@ export class PoolGame {
       }
     }
 
+    if (resolution.spotBallIds && resolution.spotBallIds.length > 0) {
+      for (const ballId of resolution.spotBallIds) {
+        const target = this.balls.find((b) => b.id === ballId);
+        if (!target) continue;
+        const spot = findSafeSpot(
+          { x: FOOT_SPOT_X, y: TABLE_CENTER_Y },
+          this.balls,
+          this.pockets,
+          false
+        );
+        target.pocketed = false;
+        target.pocketAnim = undefined;
+        target.pos.x = spot.x;
+        target.pos.y = spot.y;
+        target.vel.x = 0;
+        target.vel.y = 0;
+      }
+    }
+
     if (resolution.respawnCueBall) {
       const cue = this.getCueBall();
       if (cue) {
@@ -1378,11 +1473,21 @@ export class PoolGame {
     this.cueType = this.state.isBreakShot ? 'break' : 'play';
     this.resetAiState();
 
+    if (this.state.lastScoreDelta) {
+      const isNegative = this.state.lastScoreDelta.startsWith('-');
+      this.floatingTexts.push({
+        pos: { x: TABLE_CENTER_X, y: TABLE_CENTER_Y - 12 },
+        text: this.state.lastScoreDelta,
+        color: isNegative ? '#f87171' : '#facc15',
+        progress: 0,
+      });
+    }
+
     if (this.state.phase === 'GAME_OVER') {
       this.sound.playWin();
       this.floatingTexts.push({
         pos: { x: TABLE_CENTER_X, y: TABLE_CENTER_Y - 20 },
-        text: `${this.state.players[this.state.winner!].name} thắng!`,
+        text: `${this.state.players[this.state.winner!]?.name ?? 'Người thắng'} thắng!`,
         color: '#facc15',
         progress: 0,
       });
@@ -1402,7 +1507,7 @@ export class PoolGame {
 
   private draw(): void {
     const activeSkin =
-      this.state.players[this.state.currentPlayer].cueSkin ?? this.localCueSkin;
+      this.state.players[this.state.currentPlayer]?.cueSkin ?? this.localCueSkin;
 
     this.renderer.render({
       balls: this.balls,

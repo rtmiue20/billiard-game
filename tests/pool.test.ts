@@ -25,7 +25,10 @@ import {
 } from '../src/physics';
 import { createInitialGameState, getBallGroup, resolveShot } from '../src/rules';
 import {
+  createNineBallRack,
   createRackBalls,
+  createTenBallRack,
+  dealSecretCards,
   getCushions,
   getPockets,
   isValidCuePlacement,
@@ -786,5 +789,165 @@ describe('3D ball rolling quaternion physics', () => {
     expect(bDraw.ez.x).toBeLessThan(0.1);
     // Right English rotates around +Z so local +X gains nonzero +Y
     expect(bSide.ex.y).toBeGreaterThan(0.15);
+  });
+});
+
+describe('Multi-variant billiard modes (9-Ball, 10-Ball, Đánh Đền, Lá Bài)', () => {
+  it('builds valid 9-Ball diamond rack (10 balls, 1 at apex, 9 in center) and enforces lowest-ball rule', () => {
+    const rack = createNineBallRack(() => 0.42);
+    expect(rack).toHaveLength(10);
+    expect(rack[1].id).toBe(1);
+    expect(rack.find((b) => b.id === 9)).toBeDefined();
+
+    const state = createInitialGameState('pvp', 'medium', 'P2', { variant: '9ball' });
+
+    // Hitting 2 before 1 is a foul; if 9 drops on foul, spotBallIds includes 9
+    const foulRes = resolveShot(
+      state,
+      { firstHitBallId: 2, pocketedBallIds: [9], railHitsAfterContact: 1, cuePocketed: false },
+      rack,
+      rack
+    );
+    expect(foulRes.nextState.phase).toBe('BALL_IN_HAND');
+    expect(foulRes.spotBallIds).toEqual([9]);
+
+    // Legal hit on 1 sinking 9 wins immediately
+    const winRes = resolveShot(
+      state,
+      { firstHitBallId: 1, pocketedBallIds: [9], railHitsAfterContact: 1, cuePocketed: false },
+      rack,
+      rack
+    );
+    expect(winRes.nextState.phase).toBe('GAME_OVER');
+    expect(winRes.nextState.winner).toBe(1);
+  });
+
+  it('builds 10-Ball rack (11 balls) and enforces call-pocket on direct 10-ball shot', () => {
+    const rack = createTenBallRack(() => 0.55);
+    expect(rack).toHaveLength(11);
+    expect(rack[1].id).toBe(1);
+
+    const onlyTen = [
+      makeTestBall(0, 200, TABLE_CENTER_Y),
+      makeTestBall(10, 800, TABLE_CENTER_Y),
+    ];
+    const state = createInitialGameState('pvp', 'medium', 'P2', {
+      variant: '10ball',
+      callPocket8: true,
+    });
+    state.isBreakShot = false;
+    state.calledPocketId = 'TR';
+
+    // Wrong pocket spots the 10-ball
+    const wrong = resolveShot(
+      state,
+      {
+        firstHitBallId: 10,
+        pocketedBallIds: [10],
+        pocketedByPocket: { 10: 'BR' },
+        railHitsAfterContact: 1,
+        cuePocketed: false,
+      },
+      onlyTen,
+      onlyTen
+    );
+    expect(wrong.nextState.phase).toBe('BALL_IN_HAND');
+    expect(wrong.spotBallIds).toEqual([10]);
+
+    // Called pocket wins
+    const right = resolveShot(
+      state,
+      {
+        firstHitBallId: 10,
+        pocketedBallIds: [10],
+        pocketedByPocket: { 10: 'TR' },
+        railHitsAfterContact: 1,
+        cuePocketed: false,
+      },
+      onlyTen,
+      onlyTen
+    );
+    expect(right.nextState.phase).toBe('GAME_OVER');
+    expect(right.nextState.winner).toBe(1);
+  });
+
+  it('supports 3-player Đánh Đền with custom score map, turn rotation, penalty, and final winner', () => {
+    const denConfig = {
+      playerCount: 3 as const,
+      ballCount: 9 as const,
+      scoreMap: { 3: 1, 6: 2, 9: 3 },
+      foulPenalty: 1,
+    };
+    const rack = createNineBallRack(() => 0.3);
+    let state = createInitialGameState('pvp', 'medium', 'P2', {
+      variant: 'den',
+      denConfig,
+    });
+    expect(state.playerCount).toBe(3);
+    expect(state.players[3]).toBeDefined();
+
+    // P1 hits 1 and pockets 3 (+1đ), keeps turn
+    const r1 = resolveShot(
+      state,
+      { firstHitBallId: 1, pocketedBallIds: [3], railHitsAfterContact: 1, cuePocketed: false },
+      rack,
+      rack.map((b) => (b.id === 3 ? { ...b, pocketed: true } : b))
+    );
+    expect(r1.nextState.players[1].score).toBe(1);
+    expect(r1.nextState.currentPlayer).toBe(1);
+
+    // P1 misses and fouls -> -1đ, turn passes to P2
+    state = r1.nextState;
+    state.isBreakShot = false;
+    const r2 = resolveShot(
+      state,
+      { firstHitBallId: null, pocketedBallIds: [], railHitsAfterContact: 0, cuePocketed: false },
+      rack,
+      rack
+    );
+    expect(r2.nextState.players[1].score).toBe(0);
+    expect(r2.nextState.currentPlayer).toBe(2);
+
+    // P2 pockets 6 (+2đ) and 9 (+3đ) when remaining scoring balls are cleared -> P2 wins!
+    state = r2.nextState;
+    const ballsBefore = [
+      makeTestBall(0, 200, TABLE_CENTER_Y),
+      makeTestBall(6, 500, TABLE_CENTER_Y),
+      makeTestBall(9, 700, TABLE_CENTER_Y),
+    ];
+    const ballsAfter = ballsBefore.map((b) => (b.isCue ? b : { ...b, pocketed: true }));
+    const r3 = resolveShot(
+      state,
+      { firstHitBallId: 6, pocketedBallIds: [6, 9], railHitsAfterContact: 1, cuePocketed: false },
+      ballsBefore,
+      ballsAfter
+    );
+    expect(r3.nextState.phase).toBe('GAME_OVER');
+    expect(r3.nextState.winner).toBe(2);
+    expect(r3.nextState.players[2].score).toBe(5);
+  });
+
+  it('deals unique secret cards and crowns first player clearing all cards in Đánh Lá Bài', () => {
+    const dealt = dealSecretCards(3, 4, () => 0.27);
+    const flat = [...dealt[1], ...dealt[2], ...dealt[3]];
+    expect(flat).toHaveLength(12);
+    expect(new Set(flat).size).toBe(12);
+
+    const state = createInitialGameState('pvp', 'medium', 'P2', {
+      variant: 'card',
+      cardConfig: { playerCount: 3, cardsPerPlayer: 2 },
+      dealtCards: { 1: [1, 2], 2: [3, 4], 3: [5, 6] },
+    });
+    const before = createRackBalls(() => 0.5);
+    const after = before.map((b) => (b.id === 3 || b.id === 4 ? { ...b, pocketed: true } : b));
+    const res = resolveShot(
+      state,
+      { firstHitBallId: 3, pocketedBallIds: [3, 4], railHitsAfterContact: 1, cuePocketed: false },
+      before,
+      after
+    );
+    expect(res.nextState.phase).toBe('GAME_OVER');
+    expect(res.nextState.winner).toBe(2);
+    expect(res.nextState.finalStandings?.[0].cardsLeft).toBe(0);
   });
 });
