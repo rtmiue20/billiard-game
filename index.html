@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Billiard 8-Ball Pool — Online &amp; ELO</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@500;600;700;800&family=JetBrains+Mono:wght@600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <!-- Animated Floating Toast Notification Stack -->
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+    <div id="app" class="app-shell">
+      <header class="hud-bar">
+        <div id="player-1-card" class="player-card active">
+          <div class="player-header">
+            <div id="p1-avatar" class="player-avatar p1">P1</div>
+            <div class="player-identity">
+              <div class="player-name-row">
+                <span class="turn-dot"></span>
+                <span id="p1-name" class="player-name">Người chơi 1</span>
+                <span id="p1-elo" class="elo-pill hidden">1200</span>
+              </div>
+              <span id="p1-group" class="group-badge">Bàn mở</span>
+            </div>
+          </div>
+          <div class="ball-tray">
+            <div id="p1-balls" class="ball-rack" aria-label="Bi còn lại của Người chơi 1"></div>
+          </div>
+          <div class="turn-timer-track"><div id="p1-timer-bar" class="turn-timer-bar"></div></div>
+          <div id="p1-chat-bubble" class="chat-bubble hidden"></div>
+        </div>
+
+        <div class="center-hud">
+          <div class="top-actions">
+            <!-- Custom Styled Mode Dropdown (synced with #select-mode) -->
+            <div id="mode-dropdown" class="mode-dropdown">
+              <select id="select-mode" class="sr-only" aria-label="Chế độ chơi">
+                <option value="pvp">2 Người (Offline)</option>
+                <option value="ai-easy">Đấu Máy: Dễ</option>
+                <option value="ai-medium">Đấu Máy: Vừa</option>
+                <option value="ai-hard">Đấu Máy: Khó</option>
+                <option value="online">Đấu Online (PvP)</option>
+              </select>
+              <button
+                id="btn-mode-trigger"
+                class="hud-btn mode-trigger"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+              >
+                <span id="mode-trigger-icon" class="btn-ico">👥</span>
+                <span id="mode-trigger-label">2 Người (Offline)</span>
+                <span class="caret">▾</span>
+              </button>
+              <div id="mode-menu" class="mode-menu hidden" role="listbox" aria-label="Chọn chế độ">
+                <button class="mode-option active" type="button" data-value="pvp" data-icon="👥" role="option">
+                  <span class="opt-ico">👥</span>
+                  <span class="opt-text">
+                    <strong>2 Người (Offline)</strong>
+                    <small>Chơi chung 1 máy</small>
+                  </span>
+                  <span class="opt-check">✓</span>
+                </button>
+                <button class="mode-option" type="button" data-value="ai-easy" data-icon="🤖" role="option">
+                  <span class="opt-ico">🤖</span>
+                  <span class="opt-text">
+                    <strong>Đấu Máy: Dễ</strong>
+                    <small>Thư giãn &amp; tập điều bi • +40 Xu</small>
+                  </span>
+                  <span class="opt-check">✓</span>
+                </button>
+                <button class="mode-option" type="button" data-value="ai-medium" data-icon="🎯" role="option">
+                  <span class="opt-ico">🎯</span>
+                  <span class="opt-text">
+                    <strong>Đấu Máy: Vừa</strong>
+                    <small>Biết tránh lỗ &amp; nhảy bi • +75 Xu</small>
+                  </span>
+                  <span class="opt-check">✓</span>
+                </button>
+                <button class="mode-option" type="button" data-value="ai-hard" data-icon="🔥" role="option">
+                  <span class="opt-ico">🔥</span>
+                  <span class="opt-text">
+                    <strong>Đấu Máy: Khó</strong>
+                    <small>Chuẩn cao thủ • +120 Xu</small>
+                  </span>
+                  <span class="opt-check">✓</span>
+                </button>
+                <button class="mode-option" type="button" data-value="online" data-icon="🌐" role="option">
+                  <span class="opt-ico">🌐</span>
+                  <span class="opt-text">
+                    <strong>Đấu Online (PvP)</strong>
+                    <small>Ghép trận ELO / Mã phòng</small>
+                  </span>
+                  <span class="opt-check">✓</span>
+                </button>
+              </div>
+            </div>
+
+            <button id="btn-online" class="hud-btn online-btn" type="button">
+              <span class="btn-ico">🌐</span> Online
+            </button>
+            <button id="btn-shop" class="hud-btn shop-btn" type="button">
+              <span class="btn-ico">🎨</span> Gậy &amp; Bàn
+              <span id="coin-badge" class="coin-chip">500</span>
+            </button>
+            <button id="btn-leaderboard" class="hud-btn lb-btn" type="button">
+              <span class="btn-ico">🏆</span> Xếp hạng
+            </button>
+            <button id="btn-new-game" class="hud-btn primary" type="button">
+              <span class="btn-ico">↻</span> Ván mới
+            </button>
+          </div>
+
+          <div class="sub-actions">
+            <div id="table-model-dropdown" class="mode-dropdown table-model-dropdown">
+              <button
+                id="btn-table-model-trigger"
+                class="mini-hud-btn table-model-trigger"
+                type="button"
+                aria-haspopup="listbox"
+                aria-expanded="false"
+                title="Chọn hãng bàn thi đấu (kích cỡ lỗ & tốc độ nỉ)"
+              >
+                <span class="btn-ico">🎱</span>
+                <span>Bàn: <strong id="table-model-trigger-label">APlus 4.4"</strong></span>
+                <span class="caret">▾</span>
+              </button>
+              <div
+                id="table-model-menu"
+                class="mode-menu table-model-menu hidden"
+                role="listbox"
+                aria-label="Chọn hãng bàn bida thi đấu"
+              ></div>
+            </div>
+            <button id="btn-call-pocket" class="mini-hud-btn" type="button" aria-pressed="false">
+              <span class="status-dot"></span>
+              <span id="call-pocket-text">Chỉ lỗ Bi 8: Tắt</span>
+            </button>
+            <button id="btn-mute" class="mini-hud-btn" type="button" aria-pressed="false">
+              <span class="status-dot on"></span>
+              <span id="mute-text">Âm thanh: Bật</span>
+            </button>
+            <button id="btn-rules" class="mini-hud-btn" type="button">
+              📖 Luật chơi
+            </button>
+            <span id="timer-badge" class="timer-badge hidden">30s</span>
+            <button id="btn-leave-online" class="mini-hud-btn danger hidden" type="button">
+              ✕ Rời trận
+            </button>
+          </div>
+
+          <div class="banner-row">
+            <div id="status-banner" class="status-banner">
+              <span class="live-pulse"></span>
+              <span id="status-banner-text">Cú phá bi mở màn — Người chơi 1</span>
+            </div>
+            <div id="foul-banner" class="foul-banner hidden" role="alert"></div>
+          </div>
+        </div>
+
+        <div id="player-2-card" class="player-card">
+          <div class="player-header right">
+            <div class="player-identity right">
+              <div class="player-name-row right">
+                <span id="p2-elo" class="elo-pill hidden">1200</span>
+                <span id="p2-name" class="player-name">Người chơi 2</span>
+                <span class="turn-dot"></span>
+              </div>
+              <span id="p2-group" class="group-badge">Bàn mở</span>
+            </div>
+            <div id="p2-avatar" class="player-avatar p2">P2</div>
+          </div>
+          <div class="ball-tray">
+            <div id="p2-balls" class="ball-rack right" aria-label="Bi còn lại của Người chơi 2"></div>
+          </div>
+          <div class="turn-timer-track"><div id="p2-timer-bar" class="turn-timer-bar"></div></div>
+          <div id="p2-chat-bubble" class="chat-bubble right hidden"></div>
+        </div>
+      </header>
+
+      <main class="arena">
+        <div class="table-wrapper">
+          <canvas id="pool-canvas" width="1200" height="660"></canvas>
+        </div>
+
+        <aside class="control-sidebar" aria-label="Bộ cơ, áp phê, thanh lực và chỉnh góc">
+          <div id="cue-bag" class="cue-bag">
+            <div class="power-title">Bộ cơ</div>
+            <div class="cue-bag-btns">
+              <button id="btn-cue-play" class="cue-type-btn" type="button" title="Cơ Đánh (phím 1) — điều bi ổn định">
+                <span class="cue-btn-left">🎯 Đánh</span>
+                <kbd class="key-hint">1</kbd>
+              </button>
+              <button id="btn-cue-break" class="cue-type-btn active" type="button" title="Cơ Phá (phím 2) — lực phá cực đại">
+                <span class="cue-btn-left">💥 Phá</span>
+                <kbd class="key-hint">2</kbd>
+              </button>
+              <button id="btn-cue-jump" class="cue-type-btn" type="button" title="Cơ Nhảy (phím 3) — nhảy qua bi chắn">
+                <span class="cue-btn-left">⤴️ Nhảy</span>
+                <kbd class="key-hint">3</kbd>
+              </button>
+            </div>
+          </div>
+
+          <div id="spin-pad" class="spin-widget">
+            <div class="power-title">Áp phê</div>
+            <div
+              id="spin-ball"
+              class="spin-ball"
+              role="button"
+              tabindex="0"
+              aria-label="Bấm để mở quả bóng chọn hướng áp phê"
+              title="Bấm (hoặc phím E / S) để mở quả bóng lớn chọn áp phê"
+            >
+              <div class="spin-crosshair-h"></div>
+              <div class="spin-crosshair-v"></div>
+              <div id="spin-dot" class="spin-dot"></div>
+            </div>
+            <div id="spin-label" class="spin-label">Tâm bi</div>
+            <div class="spin-mini-btns">
+              <button id="btn-open-spin" class="mini-reset-btn spin-open-btn" type="button">
+                Chọn phê
+              </button>
+              <button id="btn-reset-spin" class="mini-reset-btn" type="button">Đặt tâm</button>
+            </div>
+          </div>
+
+          <div class="power-widget">
+            <div class="power-title">Lực cơ</div>
+            <div id="power-value" class="power-value">0%</div>
+            <div
+              id="power-track"
+              class="power-track"
+              role="slider"
+              aria-label="Kéo để chỉnh lực đánh"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+              tabindex="0"
+            >
+              <div class="power-ticks" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div id="power-fill" class="power-fill"></div>
+              <div id="power-cue-thumb" class="power-thumb"></div>
+            </div>
+            <div class="power-hint">Kéo &amp; thả</div>
+          </div>
+
+          <div class="fine-aim">
+            <div class="fine-aim-head">
+              <span class="fine-aim-label">Chỉnh góc</span>
+              <span id="fine-aim-delta" class="fine-aim-delta">0.0°</span>
+            </div>
+            <div
+              id="fine-aim-slider"
+              class="fine-aim-slider"
+              role="slider"
+              tabindex="0"
+              aria-label="Thanh trượt chỉnh góc mịn"
+              aria-valuemin="-180"
+              aria-valuemax="180"
+              aria-valuenow="0"
+              title="Kéo trái/phải để xoay cơ mịn (giữ Shift siêu mịn, cuộn chuột để chỉnh từng nấc)"
+            >
+              <div id="fine-aim-ticks" class="fine-aim-ticks" aria-hidden="true"></div>
+              <div class="fine-aim-center-mark" aria-hidden="true"></div>
+              <div id="fine-aim-thumb" class="fine-aim-thumb" aria-hidden="true">
+                <span></span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <div id="quick-chat-bar" class="quick-chat-bar hidden" aria-label="Chat nhanh Online"></div>
+
+      <footer class="hint-bar">
+        <span><kbd class="mini-kbd">Chuột</kbd> / Vuốt ngắm</span>
+        <span class="sep">•</span>
+        <span>Kéo lùi hoặc <strong>Thanh Lực</strong> để bắn</span>
+        <span class="sep">•</span>
+        <span><kbd class="mini-kbd">1</kbd><kbd class="mini-kbd">2</kbd><kbd class="mini-kbd">3</kbd> Đổi cơ</span>
+        <span class="sep">•</span>
+        <span><kbd class="mini-kbd">E</kbd> Mở bóng áp phê</span>
+        <span class="sep">•</span>
+        <span><kbd class="mini-kbd">Shift</kbd> Ngắm mịn</span>
+        <span class="sep">•</span>
+        <span><kbd class="mini-kbd">Esc</kbd> Hủy lực</span>
+      </footer>
+    </div>
+
+    <!-- Floating Large 3D Cue Ball Spin Popover -->
+    <div
+      id="spin-popover"
+      class="spin-popover hidden"
+      role="dialog"
+      aria-label="Chọn hướng áp phê trên bi cái"
+    >
+      <div class="spin-popover-header">
+        <span>🎯 Chọn Hướng Áp Phê</span>
+        <button id="btn-close-spin-popover" class="close-btn" type="button" aria-label="Đóng">
+          ×
+        </button>
+      </div>
+      <div id="spin-cue-info" class="spin-cue-info">
+        Cơ Cổ Điển • Độ bạt: 4.5° (Bạt nhiều)
+      </div>
+
+      <div class="big-spin-stage">
+        <span class="big-dir-label top">CULE</span>
+        <span class="big-dir-label bottom">TRÔ</span>
+        <span class="big-dir-label left">TRÁI</span>
+        <span class="big-dir-label right">PHẢI</span>
+        <div
+          id="big-spin-ball"
+          class="big-spin-ball"
+          role="application"
+          aria-label="Kéo đầu cơ trên mặt bi cái để chọn áp phê"
+        >
+          <div class="big-spin-ring-safe"></div>
+          <div class="big-spin-cross-h"></div>
+          <div class="big-spin-cross-v"></div>
+          <div class="big-spin-center-spot"></div>
+          <div id="big-spin-tip" class="big-spin-tip">
+            <span class="big-spin-tip-dot"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="spin-physics-readout">
+        <div id="spin-dir-readout" class="spin-dir-readout">Tâm bi (Không xoáy)</div>
+        <div id="spin-squirt-readout" class="spin-squirt-readout">
+          Độ bạt ngang: 0.0° • Ngắm thẳng tâm cơ
+        </div>
+      </div>
+
+      <div class="spin-popover-actions">
+        <button id="btn-big-reset-spin" class="hud-btn" type="button">Đặt lại tâm</button>
+        <button id="btn-done-spin" class="hud-btn primary" type="button">Xong</button>
+      </div>
+    </div>
+
+    <!-- Online Lobby Modal -->
+    <div id="online-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card wide-card">
+        <div class="modal-header">
+          <h2>🌐 Sảnh Đấu Online (PvP &amp; ELO)</h2>
+          <button class="close-btn" data-close="online-modal" type="button" aria-label="Đóng">×</button>
+        </div>
+        <div class="online-profile-strip">
+          <label class="nick-label" for="online-name-input">Tên cơ thủ:</label>
+          <input id="online-name-input" class="text-input" maxlength="24" placeholder="Nhập tên..." />
+          <span id="online-elo-display" class="elo-pill large">1200 ELO</span>
+          <span id="online-count-display" class="online-status">Đang kết nối...</span>
+        </div>
+
+        <div class="lobby-grid">
+          <div class="lobby-box">
+            <h3>⚡ Ghép trận nhanh</h3>
+            <p>Tự động tìm đối thủ đang chờ và bắt đầu ván đấu tính điểm ELO.</p>
+            <button id="btn-quick-match" class="hud-btn primary large full" type="button">
+              Tìm đối thủ nhanh
+            </button>
+            <button id="btn-cancel-queue" class="hud-btn full hidden" type="button">
+              Hủy tìm trận
+            </button>
+          </div>
+
+          <div class="lobby-box">
+            <h3>🔑 Phòng riêng với bạn bè</h3>
+            <p>Tạo mã phòng 4 ký tự hoặc nhập mã từ bạn bè (mở 2 tab để thử ngay).</p>
+            <button id="btn-create-room" class="hud-btn online-btn full" type="button">
+              Tạo phòng riêng
+            </button>
+            <div id="online-room-table-hint" class="online-room-table-hint">
+              Bàn thi đấu của bạn: <strong>APlus Premier (4.4")</strong>
+            </div>
+            <div id="room-code-box" class="room-code-box hidden">
+              <span>Mã phòng:</span>
+              <strong id="created-room-code">----</strong>
+              <button id="btn-copy-room" class="mini-hud-btn" type="button">Sao chép</button>
+            </div>
+            <div class="join-row">
+              <input
+                id="join-room-input"
+                class="text-input code-input"
+                maxlength="4"
+                placeholder="MÃ PHÒNG"
+              />
+              <button id="btn-join-room" class="hud-btn primary" type="button">Vào phòng</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="online-feedback" class="online-feedback hidden"></div>
+      </div>
+    </div>
+
+    <!-- Shop Modal with Filter & Sort Controls -->
+    <div id="shop-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card wide-card">
+        <div class="modal-header">
+          <h2>🎨 Kho Gậy &amp; Bàn Bida</h2>
+          <div class="shop-balance">
+            <span class="balance-pill">💰 <strong id="shop-coins">500</strong> Xu</span>
+            <button class="close-btn" data-close="shop-modal" type="button" aria-label="Đóng">×</button>
+          </div>
+        </div>
+
+        <div class="shop-toolbar">
+          <div class="pill-group" role="tablist" aria-label="Lọc theo trạng thái sở hữu">
+            <button class="sort-pill active" type="button" data-shop-filter="all">Tất cả</button>
+            <button class="sort-pill" type="button" data-shop-filter="owned">Đã sở hữu</button>
+            <button class="sort-pill" type="button" data-shop-filter="locked">Chưa mở</button>
+          </div>
+        </div>
+
+        <div class="shop-section">
+          <div class="section-header-row">
+            <h3>Mẫu Cơ Bida (Đồng bộ Online)</h3>
+            <div class="pill-group compact" aria-label="Sắp xếp cơ bida">
+              <span class="toolbar-label">Sắp xếp:</span>
+              <button class="sort-pill active" type="button" data-cue-sort="default">Mặc định</button>
+              <button class="sort-pill" type="button" data-cue-sort="price-asc">Giá ↑</button>
+              <button class="sort-pill" type="button" data-cue-sort="low-deflect">Ít bạt nhất</button>
+              <button class="sort-pill" type="button" data-cue-sort="high-spin">Bám xoáy ↑</button>
+            </div>
+          </div>
+          <div id="shop-cues-grid" class="shop-grid"></div>
+        </div>
+
+        <div class="shop-section">
+          <div class="section-header-row">
+            <h3>Hãng Bàn Thi Đấu (Kích cỡ lỗ &amp; Vật lý — Miễn phí)</h3>
+            <div class="pill-group compact" aria-label="Sắp xếp hãng bàn">
+              <span class="toolbar-label">Sắp xếp:</span>
+              <button class="sort-pill active" type="button" data-model-sort="default">Mặc định</button>
+              <button class="sort-pill" type="button" data-model-sort="tightest">Lỗ gắt nhất</button>
+              <button class="sort-pill" type="button" data-model-sort="widest">Lỗ rộng nhất</button>
+              <button class="sort-pill" type="button" data-model-sort="fastest">Nỉ nhanh nhất</button>
+            </div>
+          </div>
+          <div id="shop-models-grid" class="shop-grid"></div>
+        </div>
+
+        <div class="shop-section">
+          <div class="section-header-row">
+            <h3>Màu Nỉ &amp; Khung Bàn</h3>
+            <div class="pill-group compact" aria-label="Sắp xếp màu bàn">
+              <span class="toolbar-label">Sắp xếp:</span>
+              <button class="sort-pill active" type="button" data-table-sort="default">Mặc định</button>
+              <button class="sort-pill" type="button" data-table-sort="price-asc">Giá ↑</button>
+              <button class="sort-pill" type="button" data-table-sort="price-desc">Giá ↓</button>
+            </div>
+          </div>
+          <div id="shop-tables-grid" class="shop-grid"></div>
+        </div>
+        <div id="shop-toast" class="online-feedback hidden"></div>
+      </div>
+    </div>
+
+    <!-- Leaderboard Modal with Interactive Sorting -->
+    <div id="leaderboard-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card wide-card">
+        <div class="modal-header">
+          <h2>🏆 Hồ Sơ &amp; Bảng Xếp Hạng ELO</h2>
+          <button class="close-btn" data-close="leaderboard-modal" type="button" aria-label="Đóng">×</button>
+        </div>
+
+        <div class="profile-summary">
+          <div class="profile-edit">
+            <input id="profile-name-input" class="text-input" maxlength="24" />
+            <button id="btn-save-name" class="hud-btn primary" type="button">Lưu tên</button>
+          </div>
+          <div id="profile-stats" class="profile-stats">ELO: 1200 • Thắng: 0 • Thua: 0 • Thắng AI: 0</div>
+        </div>
+
+        <div class="lb-toolbar">
+          <span class="toolbar-label">Sắp xếp theo:</span>
+          <div class="pill-group compact" aria-label="Sắp xếp bảng xếp hạng">
+            <button class="sort-pill active" type="button" data-lb-sort="elo">Điểm ELO ↓</button>
+            <button class="sort-pill" type="button" data-lb-sort="wins">Trận thắng</button>
+            <button class="sort-pill" type="button" data-lb-sort="winrate">Tỉ lệ %</button>
+            <button class="sort-pill" type="button" data-lb-sort="streak">Chuỗi 🔥</button>
+          </div>
+        </div>
+
+        <div class="lb-table-wrap">
+          <table class="lb-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Cơ thủ</th>
+                <th class="sortable-th" data-lb-sort="elo">ELO</th>
+                <th class="sortable-th" data-lb-sort="wins">Thắng / Thua</th>
+                <th class="sortable-th" data-lb-sort="winrate">Tỉ lệ</th>
+                <th class="sortable-th" data-lb-sort="streak">Chuỗi</th>
+              </tr>
+            </thead>
+            <tbody id="leaderboard-tbody"></tbody>
+          </table>
+        </div>
+
+        <div id="recent-matches-wrap" class="recent-matches hidden">
+          <h3>Trận Online gần đây</h3>
+          <ul id="recent-matches-list"></ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Game Over Modal -->
+    <div id="gameover-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card gameover-card">
+        <div class="modal-trophy">8</div>
+        <h2 id="gameover-title">Người chơi 1 chiến thắng!</h2>
+        <p id="gameover-reason"></p>
+        <div id="gameover-reward" class="gameover-reward hidden"></div>
+        <div class="modal-actions">
+          <button id="btn-play-again" class="hud-btn primary large" type="button">
+            ↻ Chơi lại ván mới
+          </button>
+          <button id="btn-rematch-online" class="hud-btn primary large hidden" type="button">
+            Tái đấu Online
+          </button>
+          <button id="btn-exit-gameover" class="hud-btn large hidden" type="button">
+            Về sảnh
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rules Modal -->
+    <div id="rules-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-card rules-card">
+        <div class="modal-header">
+          <h2>📖 Luật chơi Billiard 8-Ball &amp; Điều khiển</h2>
+          <button class="close-btn" data-close="rules-modal" type="button" aria-label="Đóng">×</button>
+        </div>
+        <div class="rules-content">
+          <h3>Luật cơ bản &amp; Chỉ lỗ Bi 8</h3>
+          <ul>
+            <li><strong>Bàn mở:</strong> Người chơi đầu tiên đưa hợp lệ một bi vào lỗ sau cú phá bi sẽ nhận nhóm bi đó (<strong>Bi Trơn 1–7</strong> hoặc <strong>Bi Sọc 9–15</strong>).</li>
+            <li><strong>Lỗi (Foul):</strong> Bi cái rơi lỗ, không chạm bi nào, chạm sai nhóm bi mục tiêu, chạm bi số 8 sớm, không có bi chạm băng sau va chạm, nhảy bi cái khỏi bàn, hoặc hết giờ (Online).</li>
+            <li><strong>Chỉ lỗ Bi 8 (Call-Pocket):</strong> Bắt buộc trong đấu Online và bật/tắt tùy ý ở Offline/AI. Khi dọn hết bi nhóm, <strong>click trực tiếp vào 1 trong 6 lỗ</strong> để chọn mục tiêu trước khi bắn bi số 8.</li>
+          </ul>
+          <h3>Online, Bộ 3 Cơ, Xoáy bi &amp; Xu thưởng</h3>
+          <ul>
+            <li><strong>Bộ 3 cây cơ (phím <code>1</code> / <code>2</code> / <code>3</code>):</strong>
+              <strong>Cơ Đánh</strong> (lực đầm ổn định, tối đa xoáy),
+              <strong>Cơ Phá</strong> (đầu Phenolic lực mạnh phá rack/cụm bi, tự chọn khi phá bi),
+              <strong>Cơ Nhảy</strong> (cơ ngắn 45° nhảy bi cái qua bi chắn — hiển thị vòng <code>Điểm đáp</code>).</li>
+            <li><strong>Áp phê &amp; Trừ phê (phím <code>E</code>):</strong> Kéo trên quả bóng lớn để chọn Cule/Trô/Trái/Phải; cơ gỗ bạt nhiều hơn cơ Carbon LD.</li>
+            <li><strong>Hãng bàn thi đấu (APlus / Rasson / Alexx / Diamond / Brunswick):</strong> Mỗi hãng bàn có <strong>kích cỡ lỗ, góc cắt má lỗ, độ nảy băng và tốc độ nỉ khác nhau</strong> — từ <strong>Alexx 4.8"</strong> (dễ vào) đến <strong>Rasson 4.15"</strong> &amp; <strong>Diamond 4.0"</strong> (chuẩn giải quốc tế siêu gắt). Đổi nhanh ngay trên thanh HUD hoặc trong <strong>Gậy &amp; Bàn</strong>!</li>
+            <li><strong>Đấu Online:</strong> Bấm <strong>🌐 Online</strong> để ghép trận nhanh hoặc tạo mã phòng 4 ký tự. Tính điểm <strong>ELO</strong> và thưởng <strong>Xu</strong> tự động!</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
