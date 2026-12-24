@@ -34,6 +34,7 @@ import {
   len,
   lenSq,
   norm,
+  rotateQuatByAngularVel,
   scale,
   sub,
 } from './math';
@@ -233,6 +234,32 @@ export function stepPhysics(
         ball.pos.y += ball.vel.y * subDt;
         ball.rollPhase += (speed * subDt) / ball.radius;
         ball.rollAngle = Math.atan2(ball.vel.y, ball.vel.x);
+      }
+
+      // 1c. True 3D quaternion rolling driven by velocity + active cue spin
+      if (!ball.quat) {
+        ball.quat = [1, 0, 0, 0];
+      }
+      const rBall = ball.radius;
+      let wx = ball.vel.y / rBall;
+      let wy = ball.vel.x / rBall;
+      let wz = 0;
+
+      if (ball.spinState) {
+        wz += ball.spinState.side / (rBall * 0.9);
+        if (!ball.spinState.hasHitBall) {
+          const extra = (ball.spinState.follow * 1.45) / rBall;
+          wx += ball.spinState.followDir.y * extra;
+          wy += ball.spinState.followDir.x * extra;
+        } else if (Math.abs(ball.spinState.activeFollow) > 1.5) {
+          const extra = (ball.spinState.activeFollow * 1.15) / rBall;
+          wx += ball.spinState.followDir.y * extra;
+          wy += ball.spinState.followDir.x * extra;
+        }
+      }
+
+      if (Math.abs(wx) + Math.abs(wy) + Math.abs(wz) > 1e-4) {
+        ball.quat = rotateQuatByAngularVel(ball.quat, wx, wy, wz, subDt);
       }
     }
 
@@ -513,10 +540,17 @@ export function stepPhysics(
     }
   }
 
-  // Advance pocket animation for pocketed balls
+  // Advance pocket animation & subtle tumble for pocketed balls
   for (const ball of balls) {
     if (ball.pocketed && ball.pocketAnim && ball.pocketAnim.progress < 1) {
       ball.pocketAnim.progress = Math.min(1, ball.pocketAnim.progress + clampedDt * 4.5);
+      ball.quat = rotateQuatByAngularVel(
+        ball.quat ?? [1, 0, 0, 0],
+        Math.sin(ball.rollAngle) * 7,
+        Math.cos(ball.rollAngle) * 7,
+        0,
+        clampedDt
+      );
     }
   }
 

@@ -1,4 +1,4 @@
-import type { Vec2 } from './types';
+import type { Quat, Vec2, Vec3 } from './types';
 
 export function vec(x: number, y: number): Vec2 {
   return { x, y };
@@ -65,4 +65,77 @@ export function normalizeAngle(angle: number): number {
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
+}
+
+export const IDENTITY_QUAT: Quat = [1, 0, 0, 0];
+
+/**
+ * Left-multiplies unit quaternion `q` by an incremental world-space rotation
+ * given right-handed angular velocity `(wx, wy, wz)` over timestep `dt`.
+ */
+export function rotateQuatByAngularVel(
+  q: Quat,
+  wx: number,
+  wy: number,
+  wz: number,
+  dt: number
+): Quat {
+  const mag = Math.hypot(wx, wy, wz);
+  const angle = mag * dt;
+  if (angle < 1e-7) return q;
+
+  const half = angle * 0.5;
+  const s = Math.sin(half) / mag;
+  const dw = Math.cos(half);
+  const dx = wx * s;
+  const dy = wy * s;
+  const dz = wz * s;
+
+  const [qw, qx, qy, qz] = q;
+  let w = dw * qw - dx * qx - dy * qy - dz * qz;
+  let x = dw * qx + dx * qw + dy * qz - dz * qy;
+  let y = dw * qy - dx * qz + dy * qw + dz * qx;
+  let z = dw * qz + dx * qy - dy * qx + dz * qw;
+
+  const normLen = Math.hypot(w, x, y, z) || 1;
+  w /= normLen;
+  x /= normLen;
+  y /= normLen;
+  z /= normLen;
+  return [w, x, y, z];
+}
+
+/**
+ * Converts a unit quaternion [w, x, y, z] to the 3 columns of its 3x3 rotation
+ * matrix representing local (1,0,0), (0,1,0), (0,0,1) axes in world space.
+ */
+export function quatToBasis(q: Quat): { ex: Vec3; ey: Vec3; ez: Vec3 } {
+  const [w, x, y, z] = q;
+  const xx = x * x;
+  const yy = y * y;
+  const zz = z * z;
+  const xy = x * y;
+  const xz = x * z;
+  const yz = y * z;
+  const wx = w * x;
+  const wy = w * y;
+  const wz = w * z;
+
+  return {
+    ex: {
+      x: 1 - 2 * (yy + zz),
+      y: 2 * (xy + wz),
+      z: 2 * (xz - wy),
+    },
+    ey: {
+      x: 2 * (xy - wz),
+      y: 1 - 2 * (xx + zz),
+      z: 2 * (yz + wx),
+    },
+    ez: {
+      x: 2 * (xz + wy),
+      y: 2 * (yz - wx),
+      z: 1 - 2 * (xx + yy),
+    },
+  };
 }

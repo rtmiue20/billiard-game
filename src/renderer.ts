@@ -19,7 +19,7 @@ import {
   TABLE_THEMES,
   type TableModelSpec,
 } from './constants';
-import { clamp } from './math';
+import { clamp, IDENTITY_QUAT, quatToBasis } from './math';
 import { computeAimRay, computeJumpPreview, computeSquirtAngle } from './physics';
 import { isLegalTargetBall, isPlayerOnEightBall } from './rules';
 import type {
@@ -36,6 +36,7 @@ import type {
   TableModelId,
   TableThemeId,
   Vec2,
+  Vec3,
 } from './types';
 
 export interface RenderOptions {
@@ -905,6 +906,58 @@ export class PoolRenderer {
     ctx.restore();
   }
 
+  private drawSphericalCap(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    pole: Vec3,
+    h: number,
+    color: string
+  ): void {
+    const s = Math.sqrt(Math.max(0, 1 - h * h));
+    const az = pole.z;
+    if (az <= -s) return;
+
+    const sinT = Math.hypot(pole.x, pole.y);
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (sinT > 1e-5) {
+      ctx.rotate(Math.atan2(-pole.y, pole.x));
+    }
+
+    ctx.fillStyle = color;
+    if (az >= s) {
+      ctx.beginPath();
+      ctx.ellipse(h * sinT * r, 0, Math.max(0.5, s * az * r), s * r, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+
+    // Cap straddles the sphere silhouette limb: trace front ellipse arc then outer rim arc
+    const c0 = clamp((h * az) / (s * Math.max(1e-6, sinT)), -1, 1);
+    const t0 = Math.acos(c0);
+    const xT = clamp(h / Math.max(1e-6, sinT), -1, 1);
+    const alphaRim = Math.acos(xT);
+
+    ctx.beginPath();
+    const steps = 24;
+    const tStart = t0;
+    const tEnd = Math.PI * 2 - t0;
+    for (let i = 0; i <= steps; i++) {
+      const t = tStart + ((tEnd - tStart) * i) / steps;
+      const px = (h * sinT + s * az * Math.cos(t)) * r;
+      const py = -(s * Math.sin(t)) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.arc(0, 0, r + 0.6, alphaRim, -alphaRim, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   private drawBall(
     ctx: CanvasRenderingContext2D,
     ball: Ball,
@@ -912,6 +965,9 @@ export class PoolRenderer {
     y: number,
     r: number
   ): void {
+    const { ex, ey, ez } = quatToBasis(ball.quat ?? IDENTITY_QUAT);
+    const neg = (v: Vec3): Vec3 => ({ x: -v.x, y: -v.y, z: -v.z });
+
     ctx.save();
 
     ctx.beginPath();
@@ -919,40 +975,81 @@ export class PoolRenderer {
     ctx.clip();
 
     if (ball.isCue) {
+      // Aramith Pro-Cup 6-dot "measle" cue ball so roll & side English pop visibly
       ctx.fillStyle = '#f8f6f0';
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    } else if (ball.isStripe) {
-      ctx.fillStyle = '#faf8f2';
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
 
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.rotate(ball.rollAngle + ball.rollPhase * 0.15);
+      const poles = [ex, neg(ex), ey, neg(ey), ez, neg(ez)];
+      const dotR = r * 0.145;
+      for (const p of poles) {
+        if (p.z <= 0.06) continue;
+        const sx = x + p.x * r;
+        const sy = y - p.y * r;
+        const radR = Math.max(0.8, dotR * p.z);
+        const phi = Math.atan2(-p.y, p.x);
+        const alpha = p.z < 0.25 ? (p.z - 0.06) / 0.19 : 1;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, radR, dotR, phi, 0, Math.PI * 2);
+        ctx.fillStyle = '#dc2626';
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (ball.isStripe) {
+      // Colored equatorial band + two analytical 3D tumbling white polar caps
       ctx.fillStyle = ball.color;
-      ctx.fillRect(-r - 2, -r * 0.56, r * 2 + 4, r * 1.12);
-      ctx.restore();
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+      this.drawSphericalCap(ctx, x, y, r, ey, 0.54, '#faf8f2');
+      this.drawSphericalCap(ctx, x, y, r, neg(ey), 0.54, '#faf8f2');
     } else {
       ctx.fillStyle = ball.color;
       ctx.fillRect(x - r, y - r, r * 2, r * 2);
     }
 
+    // Dual opposite 3D tangent-plane number discs (at +ez and -ez)
     if (!ball.isCue) {
-      const badgeRadius = r * 0.46;
-      const offsetX = Math.cos(ball.rollAngle) * Math.sin(ball.rollPhase) * (r * 0.16);
-      const offsetY = Math.sin(ball.rollAngle) * Math.sin(ball.rollPhase) * (r * 0.16);
+      const faces = [
+        { p: ez, u: ex, v: ey },
+        { p: neg(ez), u: neg(ex), v: ey },
+      ];
+      const badgeR = r * 0.45;
+      for (const face of faces) {
+        if (face.p.z <= 0.12) continue;
+        const alpha = face.p.z < 0.25 ? (face.p.z - 0.12) / 0.13 : 1;
+        ctx.save();
+        ctx.globalAlpha = clamp(alpha, 0, 1);
+        ctx.transform(
+          face.u.x,
+          -face.u.y,
+          -face.v.x,
+          face.v.y,
+          x + face.p.x * r,
+          y - face.p.y * r
+        );
+        ctx.beginPath();
+        ctx.arc(0, 0, badgeR, 0, Math.PI * 2);
+        ctx.fillStyle = '#faf8f2';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.18)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(x + offsetX, y + offsetY, badgeRadius, 0, Math.PI * 2);
-      ctx.fillStyle = '#faf8f2';
-      ctx.fill();
+        ctx.fillStyle = '#111827';
+        ctx.font = `bold ${Math.max(8, Math.round(r * 0.62))}px "Segoe UI", system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(ball.id), 0, 0.5);
 
-      ctx.fillStyle = '#111827';
-      ctx.font = `bold ${Math.max(8, Math.round(r * 0.64))}px "Segoe UI", system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(ball.id), x + offsetX, y + offsetY + 0.5);
+        // Classic underline beneath 6 & 9 so rolled balls remain unambiguous
+        if (ball.id === 6 || ball.id === 9) {
+          ctx.fillRect(-r * 0.18, r * 0.23, r * 0.36, Math.max(1, r * 0.065));
+        }
+        ctx.restore();
+      }
     }
 
+    // Fixed overhead sphere shading & glossy ceiling-lamp specular highlight
     const sphereGrad = ctx.createRadialGradient(
       x - r * 0.34,
       y - r * 0.34,
@@ -961,10 +1058,10 @@ export class PoolRenderer {
       y,
       r * 1.05
     );
-    sphereGrad.addColorStop(0, 'rgba(255, 255, 255, 0.52)');
-    sphereGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.08)');
+    sphereGrad.addColorStop(0, 'rgba(255, 255, 255, 0.48)');
+    sphereGrad.addColorStop(0.28, 'rgba(255, 255, 255, 0.06)');
     sphereGrad.addColorStop(0.7, 'rgba(0, 0, 0, 0.05)');
-    sphereGrad.addColorStop(1, 'rgba(0, 0, 0, 0.44)');
+    sphereGrad.addColorStop(1, 'rgba(0, 0, 0, 0.46)');
     ctx.fillStyle = sphereGrad;
     ctx.fillRect(x - r, y - r, r * 2, r * 2);
 

@@ -98,6 +98,7 @@ function makeBall(id: number, x: number, y: number): Ball {
     pocketed: false,
     rollPhase: 0,
     rollAngle: 0,
+    quat: [1, 0, 0, 0],
   };
 }
 

@@ -15,7 +15,7 @@ import {
   TABLE_CENTER_Y,
   TABLE_MODELS,
 } from '../src/constants';
-import { dist } from '../src/math';
+import { dist, quatToBasis } from '../src/math';
 import {
   applyCueShot,
   computeAimRay,
@@ -736,5 +736,55 @@ describe('Tournament table models (Rasson, Alexx, APlus, Diamond, Brunswick)', (
       balls
     );
     expect(res.nextState.tableModel).toBe('rasson');
+  });
+});
+
+describe('3D ball rolling quaternion physics', () => {
+  const pockets = getPockets();
+  const cushions = getCushions();
+
+  it('rotates a rolling ball forward with unit-norm quaternion', () => {
+    const ball = makeTestBall(1, 200, TABLE_CENTER_Y, 180, 0);
+    ball.quat = [1, 0, 0, 0];
+    const events = emptyEvents();
+
+    // Roll for 6 frames (~18px, > 1 radian of rotation)
+    for (let i = 0; i < 6; i++) {
+      stepPhysics([ball], pockets, cushions, 1 / 60, events);
+    }
+
+    expect(ball.quat).toBeDefined();
+    const norm = Math.hypot(...ball.quat!);
+    expect(norm).toBeCloseTo(1, 5);
+
+    const { ez } = quatToBasis(ball.quat!);
+    expect(ez.x).toBeGreaterThan(0.5);
+  });
+
+  it('rotates differently under follow, draw, and right english spin', () => {
+    const followBall = makeTestBall(0, 200, TABLE_CENTER_Y);
+    const drawBall = makeTestBall(0, 200, TABLE_CENTER_Y);
+    const sideBall = makeTestBall(0, 200, TABLE_CENTER_Y);
+
+    applyCueShot(followBall, 0, 320, { x: 0, y: 1 });
+    applyCueShot(drawBall, 0, 320, { x: 0, y: -1 });
+    applyCueShot(sideBall, 0, 320, { x: 1, y: 0 });
+
+    const e1 = emptyEvents();
+    const e2 = emptyEvents();
+    const e3 = emptyEvents();
+    stepPhysics([followBall], pockets, cushions, 1 / 60, e1);
+    stepPhysics([drawBall], pockets, cushions, 1 / 60, e2);
+    stepPhysics([sideBall], pockets, cushions, 1 / 60, e3);
+
+    const bFollow = quatToBasis(followBall.quat!);
+    const bDraw = quatToBasis(drawBall.quat!);
+    const bSide = quatToBasis(sideBall.quat!);
+
+    // Follow tilts top pole (+Z) strongly forward (+X); draw spins backward (-X)
+    expect(bFollow.ez.x).toBeGreaterThan(0.4);
+    expect(bDraw.ez.x).toBeLessThan(0.1);
+    // Right English rotates around +Z so local +X gains nonzero +Y
+    expect(bSide.ex.y).toBeGreaterThan(0.15);
   });
 });

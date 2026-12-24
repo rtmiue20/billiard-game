@@ -142,6 +142,7 @@ export class PoolGame {
   private chargeSource: 'canvas' | 'bar' | null = null;
 
   private isDraggingCueBall = false;
+  private isTouchPlacingBall = false;
   private hoveringCueBall = false;
   private cueBallValid = true;
   private lastPointerPos: Vec2 | null = null;
@@ -331,6 +332,7 @@ export class PoolGame {
     this.isCanvasCharging = false;
     this.isTouchAiming = false;
     this.isDraggingCueBall = false;
+    this.isTouchPlacingBall = false;
     this.chargeSource = null;
     this.cueBallValid = true;
     this.activeShotEvents = this.emptyShotEvents();
@@ -378,6 +380,7 @@ export class PoolGame {
     this.isCanvasCharging = false;
     this.isTouchAiming = false;
     this.isDraggingCueBall = false;
+    this.isTouchPlacingBall = false;
     this.chargeSource = null;
     this.pocketFlashes = [];
     this.impactSparks = [];
@@ -800,12 +803,25 @@ export class PoolGame {
     const cueBall = this.getCueBall();
     if (!cueBall || cueBall.pocketed) return;
 
-    // Ball-in-hand placement confirmation
+    // Ball-in-hand placement (touch drags smoothly & confirms on release; mouse clicks to place)
     if (this.state.phase === 'BALL_IN_HAND') {
       const clamped = this.clampCueToBounds(pt, this.state.kitchenOnly);
       cueBall.pos.x = clamped.x;
       cueBall.pos.y = clamped.y;
-      if (isValidCuePlacement(cueBall.pos, this.balls, this.pockets, this.state.kitchenOnly)) {
+      const valid = isValidCuePlacement(
+        cueBall.pos,
+        this.balls,
+        this.pockets,
+        this.state.kitchenOnly
+      );
+      this.cueBallValid = valid;
+      if (e.pointerType === 'touch') {
+        this.isTouchPlacingBall = true;
+        this.maybeSendOnlineAim();
+        this.canvas.setPointerCapture(e.pointerId);
+        return;
+      }
+      if (valid) {
         if (this.state.mode === 'online') {
           this.hooks.onOnlinePlaceCue?.({ x: cueBall.pos.x, y: cueBall.pos.y });
           return;
@@ -966,6 +982,27 @@ export class PoolGame {
   };
 
   private handlePointerUp = (): void => {
+    if (this.isTouchPlacingBall) {
+      this.isTouchPlacingBall = false;
+      const cueBall = this.getCueBall();
+      if (
+        cueBall &&
+        this.state.phase === 'BALL_IN_HAND' &&
+        isValidCuePlacement(cueBall.pos, this.balls, this.pockets, this.state.kitchenOnly)
+      ) {
+        if (this.state.mode === 'online') {
+          this.hooks.onOnlinePlaceCue?.({ x: cueBall.pos.x, y: cueBall.pos.y });
+          return;
+        }
+        this.state.phase = 'AIMING';
+        this.state.foulText = null;
+        this.state.statusText = `Lượt của ${this.state.players[this.state.currentPlayer].name}`;
+        this.cueBallValid = true;
+        this.emitState();
+      }
+      return;
+    }
+
     if (this.isTouchAiming) {
       this.isTouchAiming = false;
       return;

@@ -3,6 +3,15 @@ export interface Vec2 {
   y: number;
 }
 
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/** Unit quaternion [w, x, y, z] in right-handed coords (+X right, +Y up, +Z toward viewer). */
+export type Quat = [number, number, number, number];
+
 export interface PocketAnim {
   pocketPos: Vec2;
   startPos: Vec2;
@@ -40,6 +49,7 @@ export interface Ball {
   pocketed: boolean;
   rollPhase: number;
   rollAngle: number;
+  quat?: Quat;
   pocketAnim?: PocketAnim;
   spinState?: BallSpinState;
 }

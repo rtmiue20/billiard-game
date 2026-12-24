@@ -88,6 +88,7 @@ const onlineRoomTableHint = requireEl<HTMLDivElement>('online-room-table-hint');
 const btnMute = requireEl<HTMLButtonElement>('btn-mute');
 const muteText = requireEl<HTMLSpanElement>('mute-text');
 const btnRules = requireEl<HTMLButtonElement>('btn-rules');
+const btnFullscreen = requireEl<HTMLButtonElement>('btn-fullscreen');
 const btnLeaveOnline = requireEl<HTMLButtonElement>('btn-leave-online');
 const quickChatBar = requireEl<HTMLDivElement>('quick-chat-bar');
 
@@ -168,6 +169,7 @@ const btnExitGameOver = requireEl<HTMLButtonElement>('btn-exit-gameover');
 // App UI state
 let gameReady = false;
 let currentSpinState: CueSpin = { x: 0, y: 0 };
+let lastPower = 0;
 let prevFoulText: string | null = null;
 let prevTableOpen = true;
 let lastRewardBanner = '';
@@ -857,22 +859,31 @@ function updateSpinPhysicsReadout(
   }
 }
 
+function isPowerBarHorizontal(): boolean {
+  return powerTrack.clientWidth > powerTrack.clientHeight;
+}
+
 function syncPowerBar(power: number): void {
+  lastPower = power;
   const pct = Math.round(power * 100);
   powerValue.textContent = `${pct}%`;
   powerTrack.setAttribute('aria-valuenow', String(pct));
 
-  const isHorizontal = window.matchMedia('(max-width: 960px)').matches;
+  const isHorizontal = isPowerBarHorizontal();
   if (isHorizontal) {
     powerFill.style.height = '100%';
     powerFill.style.width = `${pct}%`;
     powerThumb.style.top = '3px';
-    powerThumb.style.left = `calc(${pct}% - ${pct * 0.14}px)`;
+    powerThumb.style.bottom = '3px';
+    powerThumb.style.left = `calc(${pct}% - ${pct * 0.16}px)`;
+    powerThumb.style.right = 'auto';
   } else {
     powerFill.style.width = '100%';
     powerFill.style.height = `${pct}%`;
     powerThumb.style.left = '3px';
+    powerThumb.style.right = '3px';
     powerThumb.style.top = `calc(${pct}% - ${pct * 0.14}px)`;
+    powerThumb.style.bottom = 'auto';
   }
 }
 
@@ -1417,6 +1428,29 @@ btnShop.addEventListener('click', () => {
 btnLeaderboard.addEventListener('click', () => void openLeaderboardModal());
 btnRules.addEventListener('click', () => showModal(rulesModal));
 
+// Fullscreen toggle for mobile browsers
+const syncFullscreenLabel = () => {
+  const isFs = Boolean(document.fullscreenElement);
+  btnFullscreen.textContent = isFs ? '✕ Thoát toàn màn hình' : '⛶ Toàn màn hình';
+  btnFullscreen.setAttribute('aria-pressed', String(isFs));
+};
+if (!document.fullscreenEnabled) {
+  btnFullscreen.classList.add('hidden');
+} else {
+  btnFullscreen.addEventListener('click', () => {
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      document.documentElement.requestFullscreen().catch(() => {});
+    }
+  });
+  document.addEventListener('fullscreenchange', syncFullscreenLabel);
+}
+
+const onViewportResize = () => syncPowerBar(lastPower);
+window.addEventListener('resize', onViewportResize);
+window.addEventListener('orientationchange', onViewportResize);
+
 btnNewGame.addEventListener('click', () => {
   game.resetGame();
   showToast('Ván mới', 'Đã xếp lại 15 bi chuẩn — Cơ Phá đã sẵn sàng!', 'info', 2400);
@@ -1612,7 +1646,7 @@ canvas.addEventListener('pointerdown', () => closeSpinPopover());
 let barDragging = false;
 function computeBarPower(e: PointerEvent): number {
   const rect = powerTrack.getBoundingClientRect();
-  if (window.matchMedia('(max-width: 960px)').matches) {
+  if (isPowerBarHorizontal()) {
     return clamp((e.clientX - rect.left) / rect.width, 0, 1);
   }
   return clamp((e.clientY - rect.top) / rect.height, 0, 1);
@@ -1763,6 +1797,9 @@ const cleanupApp = () => {
   game.destroy();
   network.disconnect();
   document.removeEventListener('click', onDocClick);
+  document.removeEventListener('fullscreenchange', syncFullscreenLabel);
+  window.removeEventListener('resize', onViewportResize);
+  window.removeEventListener('orientationchange', onViewportResize);
   window.removeEventListener('keydown', onGlobalKeyDown);
 };
 winRef.__billiardCleanup = cleanupApp;

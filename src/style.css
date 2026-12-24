@@ -35,6 +35,9 @@ body {
   padding: 0;
   width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
   background:
     radial-gradient(ellipse 90% 55% at 50% -10%, rgba(16, 185, 129, 0.18), transparent 62%),
     radial-gradient(ellipse 65% 40% at 85% 15%, rgba(234, 179, 8, 0.08), transparent 60%),
@@ -60,11 +63,12 @@ body {
 
 .app-shell {
   min-height: 100vh;
+  min-height: 100dvh;
   max-width: 1460px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  padding: 7px 14px 6px;
+  padding: max(7px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   gap: 7px;
   overflow-x: clip;
 }
@@ -2231,4 +2235,588 @@ body {
   }
   .lobby-grid,
   .shop-grid { grid-template-columns: 1fr; }
+}
+
+/* ================= Mobile Portrait (Phones <= 640px) ================= */
+@media (max-width: 640px) {
+  .app-shell {
+    padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    gap: 6px;
+  }
+
+  .hud-bar {
+    gap: 5px;
+  }
+
+  .top-actions,
+  .sub-actions {
+    gap: 4px;
+  }
+
+  .hud-btn {
+    padding: 5px 8px;
+    font-size: 0.69rem;
+    min-height: 32px;
+    border-radius: 8px;
+  }
+
+  .mini-hud-btn {
+    padding: 4px 8px;
+    font-size: 0.65rem;
+    min-height: 28px;
+  }
+
+  .status-banner {
+    font-size: 0.7rem;
+    padding: 3px 10px;
+  }
+
+  .player-card {
+    padding: 5px 7px 7px;
+    gap: 4px;
+    border-radius: 10px;
+  }
+
+  .player-avatar {
+    width: 26px;
+    height: 26px;
+    font-size: 0.62rem;
+    border-radius: 7px;
+  }
+
+  .player-name {
+    font-size: 0.74rem;
+  }
+
+  .group-badge {
+    font-size: 0.59rem;
+    padding: 1px 5px;
+  }
+
+  .ball-tray {
+    padding: 2px 4px;
+  }
+
+  .ball-rack {
+    gap: 2.5px;
+    min-height: 17px;
+  }
+
+  .mini-ball {
+    width: 16px;
+    height: 16px;
+    font-size: 8px;
+  }
+
+  .mini-ball-num {
+    width: 9px;
+    height: 9px;
+  }
+
+  .rack-placeholder {
+    font-size: 0.64rem;
+  }
+
+  .arena {
+    flex: 0 0 auto;
+    gap: 8px;
+  }
+
+  .table-wrapper {
+    width: 100%;
+  }
+
+  #pool-canvas {
+    width: 100%;
+    height: auto;
+    max-width: 100%;
+    max-height: 46dvh;
+    min-height: 0;
+    border-radius: 12px;
+  }
+
+  /* Ergonomic multi-row thumb deck */
+  .control-sidebar {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 8px 10px;
+    padding: 9px 10px;
+    border-radius: 14px;
+  }
+
+  .control-sidebar .power-title,
+  .control-sidebar .key-hint,
+  .control-sidebar .spin-label {
+    display: none;
+  }
+
+  .cue-bag {
+    width: 100%;
+    display: block;
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .cue-bag-btns {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 5px;
+    width: 100%;
+  }
+
+  .cue-type-btn {
+    width: 100%;
+    justify-content: center;
+    min-height: 36px;
+    padding: 4px 6px;
+    font-size: 0.72rem;
+    border-radius: 10px;
+  }
+
+  .spin-widget {
+    width: auto;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .spin-ball {
+    width: 44px;
+    height: 44px;
+  }
+
+  .spin-mini-btns {
+    flex-direction: column;
+    gap: 3px;
+    width: auto;
+  }
+
+  .mini-reset-btn {
+    min-height: 22px;
+    padding: 2px 8px;
+    font-size: 0.62rem;
+    white-space: nowrap;
+  }
+
+  .power-widget {
+    grid-column: 1 / -1;
+    width: 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .power-value {
+    width: 40px;
+    text-align: right;
+    font-size: 0.84rem;
+    flex-shrink: 0;
+  }
+
+  .power-track {
+    flex: 1;
+    width: auto;
+    height: 38px;
+    border-radius: 19px;
+  }
+
+  .power-thumb {
+    width: 24px;
+    border-radius: 12px;
+  }
+
+  .fine-aim {
+    grid-column: 1 / -1;
+    width: 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .fine-aim-head {
+    width: auto;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .fine-aim-delta {
+    min-width: 34px;
+    text-align: right;
+  }
+
+  .fine-aim-slider {
+    flex: 1;
+    width: auto;
+    height: 36px;
+    border-radius: 18px;
+  }
+
+  .fine-aim-thumb {
+    width: 24px;
+    border-radius: 12px;
+  }
+
+  .hint-bar {
+    display: none;
+  }
+
+  /* Viewport-safe dropdowns, popovers, modals & toasts */
+  .mode-menu {
+    left: 0;
+    width: min(260px, calc(100vw - 16px));
+  }
+
+  .table-model-menu {
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(290px, calc(100vw - 16px));
+  }
+
+  .spin-popover {
+    left: 50%;
+    right: auto;
+    top: auto;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    width: min(320px, calc(100vw - 20px));
+    max-height: 85dvh;
+    overflow-y: auto;
+  }
+
+  .big-spin-stage {
+    padding: 16px 24px;
+  }
+
+  .big-spin-ball {
+    width: 166px;
+    height: 166px;
+  }
+
+  .modal-card {
+    max-height: 90dvh;
+    overflow-y: auto;
+    padding: 14px;
+    border-radius: 14px;
+    width: calc(100vw - 16px);
+  }
+
+  .close-btn {
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  .toast-container {
+    bottom: max(16px, env(safe-area-inset-bottom));
+  }
+}
+
+/* ================= Mobile Landscape (Rotated Phones) ================= */
+@media (orientation: landscape) and (max-height: 540px) {
+  .app-shell {
+    height: 100dvh;
+    min-height: 100dvh;
+    padding: max(3px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(3px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    gap: 4px;
+    overflow: hidden;
+  }
+
+  .hud-bar {
+    grid-template-columns: minmax(135px, 0.9fr) minmax(240px, 2fr) minmax(135px, 0.9fr);
+    gap: 6px;
+    align-items: center;
+  }
+
+  .center-hud {
+    grid-column: auto;
+    order: 0;
+    gap: 2px;
+  }
+
+  .top-actions,
+  .sub-actions {
+    gap: 3px;
+    flex-wrap: nowrap;
+  }
+
+  .hud-btn {
+    padding: 3px 6px;
+    font-size: 0.64rem;
+    min-height: 24px;
+    border-radius: 7px;
+  }
+
+  .mini-hud-btn {
+    padding: 2px 6px;
+    font-size: 0.6rem;
+    min-height: 20px;
+  }
+
+  .status-banner {
+    font-size: 0.62rem;
+    padding: 1px 8px;
+  }
+
+  .foul-banner {
+    font-size: 0.6rem;
+    padding: 1px 7px;
+  }
+
+  .player-card {
+    padding: 3px 6px 5px;
+    gap: 2px;
+    border-radius: 9px;
+  }
+
+  .player-avatar {
+    width: 22px;
+    height: 22px;
+    font-size: 0.56rem;
+    border-radius: 6px;
+  }
+
+  .player-name {
+    font-size: 0.68rem;
+  }
+
+  .group-badge {
+    display: none;
+  }
+
+  .ball-tray {
+    padding: 1px 4px;
+  }
+
+  .ball-rack {
+    gap: 2px;
+    min-height: 14px;
+  }
+
+  .mini-ball {
+    width: 13px;
+    height: 13px;
+    font-size: 7px;
+  }
+
+  .mini-ball-num {
+    width: 8px;
+    height: 8px;
+  }
+
+  .rack-placeholder {
+    font-size: 0.58rem;
+  }
+
+  .arena {
+    flex-direction: row;
+    flex: 1;
+    min-height: 0;
+    gap: 6px;
+  }
+
+  .table-wrapper {
+    flex: 1;
+    height: 100%;
+    min-height: 0;
+  }
+
+  #pool-canvas {
+    width: auto;
+    height: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - 76px);
+    min-height: 0;
+    border-radius: 12px;
+  }
+
+  /* Compact vertical right sidebar for rotated phones */
+  .control-sidebar {
+    width: 96px;
+    height: 100%;
+    max-height: calc(100dvh - 76px);
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    align-items: center;
+    padding: 5px 6px;
+    gap: 4px;
+    overflow-y: auto;
+    border-radius: 12px;
+  }
+
+  .control-sidebar .power-title,
+  .control-sidebar .power-hint,
+  .control-sidebar .key-hint,
+  .control-sidebar .spin-label {
+    display: none;
+  }
+
+  .cue-bag {
+    width: 100%;
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .cue-bag-btns {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+  }
+
+  .cue-type-btn {
+    width: 100%;
+    justify-content: center;
+    padding: 2px 4px;
+    font-size: 0.6rem;
+    min-height: 20px;
+    border-radius: 6px;
+  }
+
+  .spin-widget {
+    width: 100%;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    padding-bottom: 3px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .spin-ball {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+  }
+
+  .spin-mini-btns {
+    flex-direction: column;
+    width: auto;
+    gap: 2px;
+  }
+
+  .mini-reset-btn {
+    font-size: 0.56rem;
+    padding: 1px 5px;
+    white-space: nowrap;
+  }
+
+  /* Restore vertical power track inside landscape right sidebar */
+  .power-widget {
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    gap: 2px;
+  }
+
+  .power-value {
+    font-size: 0.72rem;
+    line-height: 1;
+  }
+
+  .power-track {
+    width: 28px;
+    height: 104px;
+    cursor: ns-resize;
+    border-radius: 14px;
+  }
+
+  .power-ticks {
+    flex-direction: column;
+  }
+
+  .power-ticks span {
+    width: 100%;
+    height: 1px;
+  }
+
+  .power-fill {
+    width: 100%;
+    height: 0%;
+    background: linear-gradient(180deg, #22c55e 0%, #eab308 55%, #ef4444 100%);
+    border-radius: 0 0 10px 10px;
+  }
+
+  .power-thumb {
+    left: 3px;
+    right: 3px;
+    top: 0%;
+    bottom: auto;
+    width: auto;
+    height: 14px;
+    border-radius: 7px;
+    transform: translateY(-2px);
+  }
+
+  .fine-aim {
+    width: 100%;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    border-top: 1px solid var(--border-subtle);
+    padding-top: 3px;
+  }
+
+  .fine-aim-head {
+    width: 100%;
+    justify-content: space-between;
+    gap: 2px;
+  }
+
+  .fine-aim-label,
+  .fine-aim-delta {
+    font-size: 0.56rem;
+  }
+
+  .fine-aim-slider {
+    width: 100%;
+    height: 22px;
+    border-radius: 11px;
+  }
+
+  .fine-aim-thumb {
+    width: 16px;
+  }
+
+  .hint-bar {
+    display: none;
+  }
+
+  .spin-popover {
+    left: 50%;
+    right: auto;
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    max-height: 94dvh;
+    width: 268px;
+    padding: 8px 12px;
+    gap: 5px;
+    overflow-y: auto;
+  }
+
+  .big-spin-stage {
+    padding: 12px 20px;
+  }
+
+  .big-spin-ball {
+    width: 126px;
+    height: 126px;
+  }
+
+  .modal-card {
+    max-height: 92dvh;
+    overflow-y: auto;
+    padding: 12px 14px;
+  }
+
+  .toast-container {
+    bottom: 8px;
+  }
 }
