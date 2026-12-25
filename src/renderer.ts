@@ -20,7 +20,12 @@ import {
   type TableModelSpec,
 } from './constants';
 import { clamp, IDENTITY_QUAT, quatToBasis } from './math';
-import { computeAimRay, computeJumpPreview, computeSquirtAngle } from './physics';
+import {
+  computeAimRay,
+  computeJumpPreview,
+  computeSquirtAngle,
+  evaluatePocketCheatEntry,
+} from './physics';
 import { getLowestRemainingBallId, isLegalTargetBall, isPlayerOnEightBall } from './rules';
 import type {
   Ball,
@@ -65,6 +70,8 @@ export class PoolRenderer {
   private cachedCushions: CushionSegment[] = [];
   private currentThemeId: TableThemeId = 'emerald';
   private currentTableModel: TableModelId = 'aplus';
+  private tableCacheCanvas: HTMLCanvasElement | null = null;
+  private tableCacheKey = '';
 
   constructor(private canvas: HTMLCanvasElement) {
     const context = canvas.getContext('2d');
@@ -82,6 +89,7 @@ export class PoolRenderer {
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
+      this.tableCacheKey = '';
     }
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
@@ -96,6 +104,45 @@ export class PoolRenderer {
     this.cachedCushions = cushions;
     this.currentThemeId = themeId;
     this.currentTableModel = tableModelId;
+    this.tableCacheKey = '';
+  }
+
+  private shadeHex(hex: string, factor: number): string {
+    const clean = hex.replace('#', '');
+    if (clean.length !== 6) return hex;
+    const num = parseInt(clean, 16);
+    const r = (num >> 16) & 255;
+    const g = (num >> 8) & 255;
+    const b = num & 255;
+    const blend = (c: number) =>
+      factor >= 0
+        ? Math.round(c + (255 - c) * clamp(factor, 0, 1))
+        : Math.round(c * (1 + clamp(factor, -1, 0)));
+    return `rgb(${blend(r)}, ${blend(g)}, ${blend(b)})`;
+  }
+
+  private ensureTableCache(dpr: number): HTMLCanvasElement {
+    const key = `${this.currentThemeId}:${this.currentTableModel}:${dpr}`;
+    if (this.tableCacheCanvas && this.tableCacheKey === key) {
+      return this.tableCacheCanvas;
+    }
+    if (!this.tableCacheCanvas) {
+      this.tableCacheCanvas = document.createElement('canvas');
+    }
+    const targetW = Math.round(CANVAS_WIDTH * dpr);
+    const targetH = Math.round(CANVAS_HEIGHT * dpr);
+    if (this.tableCacheCanvas.width !== targetW || this.tableCacheCanvas.height !== targetH) {
+      this.tableCacheCanvas.width = targetW;
+      this.tableCacheCanvas.height = targetH;
+    }
+    const cacheCtx = this.tableCacheCanvas.getContext('2d');
+    if (cacheCtx) {
+      cacheCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      cacheCtx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+      this.drawTable(cacheCtx);
+    }
+    this.tableCacheKey = key;
+    return this.tableCacheCanvas;
   }
 
   private drawTable(ctx: CanvasRenderingContext2D): void {
@@ -104,101 +151,279 @@ export class PoolRenderer {
     const pockets = this.cachedPockets;
     const cushions = this.cachedCushions;
 
-    // Outer wooden frame
-    this.drawRoundedRect(ctx, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, 24);
-    const woodGrad = ctx.createLinearGradient(0, 0, 0, CANVAS_HEIGHT);
-    woodGrad.addColorStop(0, theme.woodStops[0]);
-    woodGrad.addColorStop(0.18, theme.woodStops[1]);
-    woodGrad.addColorStop(0.5, theme.woodStops[2]);
-    woodGrad.addColorStop(0.85, theme.woodStops[3]);
-    woodGrad.addColorStop(1, theme.woodStops[4]);
-    ctx.fillStyle = woodGrad;
-    ctx.fill();
+    // 1. Mitered crowned wooden rails
+    this.drawWoodFrame(ctx, theme);
 
-    // Subtle wood grain sheen stripes
+    // 2. Worsted felt surface, lighting, lines & watermark
+    this.drawFeltSurface(ctx, theme, spec);
+
+    // 3. Recessed 3D pocket wells (drawn BEFORE cushions so angled jaws overlap naturally)
+    this.drawPocketWells(ctx, pockets);
+
+    // 4. Sculpted K66 cloth-wrapped cushion banks + polygon drop shadows + rubber jaw facings
+    this.drawCushionBanks(ctx, cushions, theme, spec);
+
+    // 5. Outer sculpted metallic pocket castings & molded dark leather/rubber liner collars
+    this.drawPocketCastings(ctx, pockets, spec);
+
+    // 6. Beveled inlaid rail diamonds & metallic brand nameplate
+    this.drawRailDiamonds(ctx);
+    this.drawBrandNameplate(ctx, spec);
+  }
+
+  private drawWoodFrame(
+    ctx: CanvasRenderingContext2D,
+    theme: (typeof TABLE_THEMES)[TableThemeId]
+  ): void {
+    const outerR = 24;
+    const railW = FELT_LEFT - 20; // 40px outer wood rail width
+
     ctx.save();
-    this.drawRoundedRect(ctx, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, 24);
+    this.drawRoundedRect(ctx, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, outerR);
     ctx.clip();
-    ctx.strokeStyle = 'rgba(255, 220, 170, 0.045)';
-    ctx.lineWidth = 3;
-    for (let y = 8; y < CANVAS_HEIGHT; y += 22) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.bezierCurveTo(
-        CANVAS_WIDTH * 0.33,
-        y + Math.sin(y * 0.07) * 5,
-        CANVAS_WIDTH * 0.66,
-        y - Math.cos(y * 0.05) * 5,
-        CANVAS_WIDTH,
-        y
-      );
-      ctx.stroke();
-    }
-    ctx.restore();
 
-    // Inner bevel trim
-    this.drawRoundedRect(ctx, 10, 10, CANVAS_WIDTH - 20, CANVAS_HEIGHT - 20, 18);
-    ctx.strokeStyle = 'rgba(255, 224, 178, 0.14)';
+    // Base fill
+    ctx.fillStyle = theme.woodStops[2];
+    ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+    // 4 separate 45°-mitered rail trapezoids with perpendicular 3D crowned bevel gradients
+    const drawRailSegment = (
+      pts: Vec2[],
+      gradStart: Vec2,
+      gradEnd: Vec2,
+      horizontalGrain: boolean,
+      seed: number,
+      highlightSide: number
+    ) => {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.closePath();
+      ctx.clip();
+
+      const g = ctx.createLinearGradient(gradStart.x, gradStart.y, gradEnd.x, gradEnd.y);
+      const darkOuter = this.shadeHex(theme.woodStops[4], -0.35);
+      const midDark = this.shadeHex(theme.woodStops[3], -0.1);
+      const crown = this.shadeHex(theme.woodStops[0], highlightSide > 0 ? 0.14 : 0.04);
+      const midTone = theme.woodStops[2];
+      const innerLip = this.shadeHex(theme.woodStops[4], -0.42);
+      g.addColorStop(0, darkOuter);
+      g.addColorStop(0.16, midDark);
+      g.addColorStop(0.42, crown);
+      g.addColorStop(0.68, midTone);
+      g.addColorStop(0.9, this.shadeHex(theme.woodStops[3], -0.22));
+      g.addColorStop(1, innerLip);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      // Lengthwise organic wood grain streaks
+      ctx.lineWidth = 1.6;
+      if (horizontalGrain) {
+        for (let y = 3; y < railW; y += 5) {
+          const isTop = gradStart.y < gradEnd.y;
+          const gy = isTop ? y : CANVAS_HEIGHT - y;
+          const alpha = 0.045 + 0.03 * Math.abs(Math.sin(y * 0.43 + seed));
+          ctx.strokeStyle =
+            y % 10 === 0
+              ? `rgba(255, 224, 182, ${alpha.toFixed(3)})`
+              : `rgba(12, 6, 3, ${(alpha * 1.35).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.bezierCurveTo(
+            CANVAS_WIDTH * 0.28,
+            gy + Math.sin(y * 0.31 + seed) * 2.2,
+            CANVAS_WIDTH * 0.72,
+            gy - Math.cos(y * 0.27 + seed) * 2.2,
+            CANVAS_WIDTH,
+            gy
+          );
+          ctx.stroke();
+        }
+      } else {
+        for (let x = 3; x < railW; x += 5) {
+          const isLeft = gradStart.x < gradEnd.x;
+          const gx = isLeft ? x : CANVAS_WIDTH - x;
+          const alpha = 0.045 + 0.03 * Math.abs(Math.sin(x * 0.41 + seed));
+          ctx.strokeStyle =
+            x % 10 === 0
+              ? `rgba(255, 224, 182, ${alpha.toFixed(3)})`
+              : `rgba(12, 6, 3, ${(alpha * 1.35).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.bezierCurveTo(
+            gx + Math.sin(x * 0.29 + seed) * 2.0,
+            CANVAS_HEIGHT * 0.33,
+            gx - Math.cos(x * 0.23 + seed) * 2.0,
+            CANVAS_HEIGHT * 0.67,
+            gx,
+            CANVAS_HEIGHT
+          );
+          ctx.stroke();
+        }
+      }
+
+      // Subtle glossy top-rail sheen line running lengthwise
+      ctx.strokeStyle =
+        highlightSide > 0 ? 'rgba(255, 236, 200, 0.14)' : 'rgba(255, 224, 178, 0.06)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (horizontalGrain) {
+        const sy = gradStart.y < gradEnd.y ? 14 : CANVAS_HEIGHT - 14;
+        ctx.moveTo(14, sy);
+        ctx.lineTo(CANVAS_WIDTH - 14, sy);
+      } else {
+        const sx = gradStart.x < gradEnd.x ? 14 : CANVAS_WIDTH - 14;
+        ctx.moveTo(sx, 14);
+        ctx.lineTo(sx, CANVAS_HEIGHT - 14);
+      }
+      ctx.stroke();
+
+      ctx.restore();
+    };
+
+    // Top rail (lit strongest by overhead lamp)
+    drawRailSegment(
+      [
+        { x: 0, y: 0 },
+        { x: CANVAS_WIDTH, y: 0 },
+        { x: CANVAS_WIDTH - railW, y: railW },
+        { x: railW, y: railW },
+      ],
+      { x: 0, y: 0 },
+      { x: 0, y: railW },
+      true,
+      0.7,
+      1
+    );
+    // Bottom rail
+    drawRailSegment(
+      [
+        { x: railW, y: CANVAS_HEIGHT - railW },
+        { x: CANVAS_WIDTH - railW, y: CANVAS_HEIGHT - railW },
+        { x: CANVAS_WIDTH, y: CANVAS_HEIGHT },
+        { x: 0, y: CANVAS_HEIGHT },
+      ],
+      { x: 0, y: CANVAS_HEIGHT },
+      { x: 0, y: CANVAS_HEIGHT - railW },
+      true,
+      2.1,
+      0
+    );
+    // Left rail
+    drawRailSegment(
+      [
+        { x: 0, y: 0 },
+        { x: railW, y: railW },
+        { x: railW, y: CANVAS_HEIGHT - railW },
+        { x: 0, y: CANVAS_HEIGHT },
+      ],
+      { x: 0, y: 0 },
+      { x: railW, y: 0 },
+      false,
+      3.5,
+      1
+    );
+    // Right rail
+    drawRailSegment(
+      [
+        { x: CANVAS_WIDTH - railW, y: railW },
+        { x: CANVAS_WIDTH, y: 0 },
+        { x: CANVAS_WIDTH, y: CANVAS_HEIGHT },
+        { x: CANVAS_WIDTH - railW, y: CANVAS_HEIGHT - railW },
+      ],
+      { x: CANVAS_WIDTH, y: 0 },
+      { x: CANVAS_WIDTH - railW, y: 0 },
+      false,
+      4.9,
+      0
+    );
+
+    // Subtle miter seam lines (covered at corners by castings, visible where exposed)
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(railW, railW);
+    ctx.moveTo(CANVAS_WIDTH, 0); ctx.lineTo(CANVAS_WIDTH - railW, railW);
+    ctx.moveTo(0, CANVAS_HEIGHT); ctx.lineTo(railW, CANVAS_HEIGHT - railW);
+    ctx.moveTo(CANVAS_WIDTH, CANVAS_HEIGHT); ctx.lineTo(CANVAS_WIDTH - railW, CANVAS_HEIGHT - railW);
+    ctx.stroke();
+
+    // Recessed inner bevel lip separating wood rail from cushion cloth (38..40px)
+    ctx.strokeStyle = 'rgba(255, 226, 184, 0.14)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(railW - 2.2, railW - 2.2, CANVAS_WIDTH - (railW - 2.2) * 2, CANVAS_HEIGHT - (railW - 2.2) * 2);
+
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(railW - 0.5, railW - 0.5, CANVAS_WIDTH - (railW - 0.5) * 2, CANVAS_HEIGHT - (railW - 0.5) * 2);
+
+    // Outer table rim bevel highlight
+    this.drawRoundedRect(ctx, 1.5, 1.5, CANVAS_WIDTH - 3, CANVAS_HEIGHT - 3, outerR - 1);
+    ctx.strokeStyle = 'rgba(255, 228, 188, 0.18)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Dark recessed rail bed under felt
-    this.drawRoundedRect(ctx, 32, 32, CANVAS_WIDTH - 64, CANVAS_HEIGHT - 64, 14);
-    ctx.fillStyle = theme.railBed;
-    ctx.fill();
+    ctx.restore();
+  }
 
-    // Main felt surface with radial lighting
+  private drawFeltSurface(
+    ctx: CanvasRenderingContext2D,
+    theme: (typeof TABLE_THEMES)[TableThemeId],
+    spec: TableModelSpec
+  ): void {
+    const bedX = FELT_LEFT - 20; // 40
+    const bedY = FELT_TOP - 20; // 40
+    const bedW = FELT_WIDTH + 40; // 1120
+    const bedH = FELT_HEIGHT + 40; // 580
+
     ctx.save();
     ctx.beginPath();
-    ctx.rect(FELT_LEFT - 26, FELT_TOP - 26, FELT_WIDTH + 52, FELT_HEIGHT + 52);
+    ctx.rect(bedX, bedY, bedW, bedH);
     ctx.clip();
 
+    // Primary overhead-lit radial felt gradient
     const feltGrad = ctx.createRadialGradient(
       TABLE_CENTER_X,
-      TABLE_CENTER_Y,
-      40,
+      TABLE_CENTER_Y - 12,
+      36,
       TABLE_CENTER_X,
       TABLE_CENTER_Y,
       FELT_WIDTH * 0.62
     );
     feltGrad.addColorStop(0, theme.feltInner);
-    feltGrad.addColorStop(0.55, theme.feltMid);
+    feltGrad.addColorStop(0.52, theme.feltMid);
     feltGrad.addColorStop(1, theme.feltOuter);
     ctx.fillStyle = feltGrad;
-    ctx.fillRect(FELT_LEFT - 26, FELT_TOP - 26, FELT_WIDTH + 52, FELT_HEIGHT + 52);
+    ctx.fillRect(bedX, bedY, bedW, bedH);
+
+    // Soft elongated tournament overhead lamp pool
+    ctx.save();
+    ctx.translate(TABLE_CENTER_X, TABLE_CENTER_Y);
+    ctx.scale(1.65, 0.72);
+    const lampGrad = ctx.createRadialGradient(0, 0, 20, 0, 0, 310);
+    lampGrad.addColorStop(0, 'rgba(255, 252, 235, 0.085)');
+    lampGrad.addColorStop(0.55, 'rgba(255, 252, 235, 0.025)');
+    lampGrad.addColorStop(1, 'rgba(255, 252, 235, 0)');
+    ctx.fillStyle = lampGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 310, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
 
-    this.drawCushionBanks(ctx, cushions, theme.bankColor, theme.bankHighlight, spec);
+    // Subtle deterministic worsted cloth weave texture (~0.02 alpha)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
+    for (let y = bedY; y < bedY + bedH; y += 3) {
+      ctx.fillRect(bedX, y, bedW, 1);
+    }
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.02)';
+    for (let x = bedX; x < bedX + bedW; x += 4) {
+      ctx.fillRect(x, bedY, 1, bedH);
+    }
 
-    // Inner rail drop shadows onto felt
-    const shadowTop = ctx.createLinearGradient(0, FELT_TOP, 0, FELT_TOP + 22);
-    shadowTop.addColorStop(0, 'rgba(0, 0, 0, 0.42)');
-    shadowTop.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = shadowTop;
-    ctx.fillRect(FELT_LEFT, FELT_TOP, FELT_WIDTH, 22);
-
-    const shadowBottom = ctx.createLinearGradient(0, FELT_BOTTOM - 22, 0, FELT_BOTTOM);
-    shadowBottom.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    shadowBottom.addColorStop(1, 'rgba(0, 0, 0, 0.38)');
-    ctx.fillStyle = shadowBottom;
-    ctx.fillRect(FELT_LEFT, FELT_BOTTOM - 22, FELT_WIDTH, 22);
-
-    const shadowLeft = ctx.createLinearGradient(FELT_LEFT, 0, FELT_LEFT + 20, 0);
-    shadowLeft.addColorStop(0, 'rgba(0, 0, 0, 0.38)');
-    shadowLeft.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = shadowLeft;
-    ctx.fillRect(FELT_LEFT, FELT_TOP, 20, FELT_HEIGHT);
-
-    const shadowRight = ctx.createLinearGradient(FELT_RIGHT - 20, 0, FELT_RIGHT, 0);
-    shadowRight.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    shadowRight.addColorStop(1, 'rgba(0, 0, 0, 0.38)');
-    ctx.fillStyle = shadowRight;
-    ctx.fillRect(FELT_RIGHT - 20, FELT_TOP, 20, FELT_HEIGHT);
-
-    // Head string & spots
-    ctx.save();
+    // Head string & tournament spots
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.setLineDash([7, 7]);
     ctx.beginPath();
     ctx.moveTo(HEAD_STRING_X, FELT_TOP + 2);
@@ -206,65 +431,113 @@ export class PoolRenderer {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    for (const sx of [HEAD_STRING_X, FOOT_SPOT_X]) {
-      ctx.beginPath();
-      ctx.arc(sx, TABLE_CENTER_Y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.fill();
-    }
-    ctx.restore();
+    // Head spot
+    ctx.beginPath();
+    ctx.arc(HEAD_STRING_X, TABLE_CENTER_Y, 3.6, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.fill();
 
-    this.drawBrandSignature(ctx, spec);
-    this.drawRailDiamonds(ctx);
-    this.drawPockets(ctx, pockets, spec);
-  }
+    // Tournament foot spot sticker (subtle dark ring + white center dot)
+    ctx.beginPath();
+    ctx.arc(FOOT_SPOT_X, TABLE_CENTER_Y, 6.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(10, 14, 12, 0.65)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 0.8;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(FOOT_SPOT_X, TABLE_CENTER_Y, 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.fill();
 
-  private drawBrandSignature(
-    ctx: CanvasRenderingContext2D,
-    spec: TableModelSpec
-  ): void {
     // Subtle tournament brand watermark on center felt
-    ctx.save();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.065)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
     ctx.font = '800 32px "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
     ctx.fillText(spec.badgeText, TABLE_CENTER_X, TABLE_CENTER_Y - 12);
     ctx.font = '700 11px "JetBrains Mono", monospace';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.055)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
     ctx.fillText(`${spec.pocketInches} • ${spec.origin.toUpperCase()}`, TABLE_CENTER_X, TABLE_CENTER_Y + 14);
-    ctx.restore();
 
-    // Metallic brand nameplate between bottom rail diamonds 5 & 6 (x = 802.5)
-    const plateW = 102;
-    const plateH = 16;
-    const plateX = 802.5 - plateW * 0.5;
-    const plateY = CANVAS_HEIGHT - 23 - plateH * 0.5;
-    ctx.save();
-    this.drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 4);
-    const plateGrad = ctx.createLinearGradient(0, plateY, 0, plateY + plateH);
-    plateGrad.addColorStop(0, '#1e242b');
-    plateGrad.addColorStop(0.5, '#0f1318');
-    plateGrad.addColorStop(1, '#1a2026');
-    ctx.fillStyle = plateGrad;
-    ctx.fill();
-    ctx.strokeStyle = spec.plateAccent;
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-
-    ctx.fillStyle = spec.plateAccent;
-    ctx.font = '800 8.5px "JetBrains Mono", "Segoe UI", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`${spec.badgeText} ${spec.pocketInches}`, 802.5, CANVAS_HEIGHT - 22.5);
     ctx.restore();
+  }
+
+  private drawPocketWells(ctx: CanvasRenderingContext2D, pockets: Pocket[]): void {
+    for (const pocket of pockets) {
+      const { x, y } = pocket.pos;
+      const r = pocket.radius;
+
+      // Subtle slate-shelf drop-off shadow curving from felt into pocket mouth
+      const shelfGrad = ctx.createRadialGradient(x, y, r * 0.88, x, y, r + 10);
+      shelfGrad.addColorStop(0, 'rgba(0, 0, 0, 0.62)');
+      shelfGrad.addColorStop(0.55, 'rgba(0, 0, 0, 0.22)');
+      shelfGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.beginPath();
+      ctx.arc(x, y, r + 10, 0, Math.PI * 2);
+      ctx.fillStyle = shelfGrad;
+      ctx.fill();
+
+      // Subtle curved pocket shelf lip arc on the felt-facing throat for reading cheat margin
+      const angleToCenter = Math.atan2(TABLE_CENTER_Y - y, TABLE_CENTER_X - x);
+      const halfSpan = pocket.id === 'TC' || pocket.id === 'BC' ? Math.PI * 0.36 : Math.PI * 0.28;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 4.8, angleToCenter - halfSpan, angleToCenter + halfSpan);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.26)';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(x, y, r + 6.4, angleToCenter - halfSpan * 0.9, angleToCenter + halfSpan * 0.9);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Deep 3D recessed leather/gully pocket well
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.clip();
+
+      const gullyGrad = ctx.createRadialGradient(x, y, r * 0.1, x, y, r);
+      gullyGrad.addColorStop(0, '#010102');
+      gullyGrad.addColorStop(0.58, '#050608');
+      gullyGrad.addColorStop(0.84, '#13161b');
+      gullyGrad.addColorStop(1, '#262a31');
+      ctx.fillStyle = gullyGrad;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+
+      // Subtle overhead sheen on inner back gully wall
+      const dirToOuterX = x === TABLE_CENTER_X ? 0 : x < TABLE_CENTER_X ? -1 : 1;
+      const dirToOuterY = y < TABLE_CENTER_Y ? -1 : 1;
+      const rimGrad = ctx.createRadialGradient(
+        x - dirToOuterX * r * 0.35,
+        y - dirToOuterY * r * 0.35,
+        r * 0.2,
+        x,
+        y,
+        r * 1.05
+      );
+      rimGrad.addColorStop(0, 'rgba(0, 0, 0, 0.45)');
+      rimGrad.addColorStop(0.75, 'rgba(255, 255, 255, 0)');
+      rimGrad.addColorStop(1, 'rgba(255, 255, 255, 0.12)');
+      ctx.fillStyle = rimGrad;
+      ctx.fillRect(x - r, y - r, r * 2, r * 2);
+
+      // Crisp inner slate bevel shadow at lip
+      ctx.beginPath();
+      ctx.arc(x, y, r - 0.5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      ctx.restore();
+    }
   }
 
   private drawCushionBanks(
     ctx: CanvasRenderingContext2D,
     cushions: CushionSegment[],
-    bankColor: string,
-    bankHighlight: string,
+    theme: (typeof TABLE_THEMES)[TableThemeId],
     spec: TableModelSpec
   ): void {
     const cj = spec.cornerJaw;
@@ -283,65 +556,570 @@ export class PoolRenderer {
     const cornerBackTopY = FELT_TOP + cj - backShift;
     const cornerBackBottomY = FELT_BOTTOM - cj + backShift;
 
-    const drawPoly = (pts: Vec2[]) => {
+    const banks: {
+      pts: Vec2[];
+      shadowPts: Vec2[];
+      gradStart: Vec2; // outer back edge touching wood rail
+      gradEnd: Vec2; // inner nose edge touching felt
+      shadowGradStart: Vec2;
+      shadowGradEnd: Vec2;
+      isTopOrLeft: boolean;
+    }[] = [
+      // Top-left bank
+      {
+        pts: [
+          { x: cornerBackLeftX, y: backTop },
+          { x: TABLE_CENTER_X - sideHalf, y: backTop },
+          { x: TABLE_CENTER_X - sj, y: FELT_TOP },
+          { x: FELT_LEFT + cj, y: FELT_TOP },
+        ],
+        shadowPts: [
+          { x: FELT_LEFT + cj, y: FELT_TOP },
+          { x: TABLE_CENTER_X - sj, y: FELT_TOP },
+          { x: TABLE_CENTER_X - sj + 4, y: FELT_TOP + 18 },
+          { x: FELT_LEFT + cj - 4, y: FELT_TOP + 18 },
+        ],
+        gradStart: { x: 0, y: backTop },
+        gradEnd: { x: 0, y: FELT_TOP },
+        shadowGradStart: { x: 0, y: FELT_TOP },
+        shadowGradEnd: { x: 0, y: FELT_TOP + 18 },
+        isTopOrLeft: true,
+      },
+      // Top-right bank
+      {
+        pts: [
+          { x: TABLE_CENTER_X + sideHalf, y: backTop },
+          { x: cornerBackRightX, y: backTop },
+          { x: FELT_RIGHT - cj, y: FELT_TOP },
+          { x: TABLE_CENTER_X + sj, y: FELT_TOP },
+        ],
+        shadowPts: [
+          { x: TABLE_CENTER_X + sj, y: FELT_TOP },
+          { x: FELT_RIGHT - cj, y: FELT_TOP },
+          { x: FELT_RIGHT - cj + 4, y: FELT_TOP + 18 },
+          { x: TABLE_CENTER_X + sj - 4, y: FELT_TOP + 18 },
+        ],
+        gradStart: { x: 0, y: backTop },
+        gradEnd: { x: 0, y: FELT_TOP },
+        shadowGradStart: { x: 0, y: FELT_TOP },
+        shadowGradEnd: { x: 0, y: FELT_TOP + 18 },
+        isTopOrLeft: true,
+      },
+      // Bottom-left bank
+      {
+        pts: [
+          { x: FELT_LEFT + cj, y: FELT_BOTTOM },
+          { x: TABLE_CENTER_X - sj, y: FELT_BOTTOM },
+          { x: TABLE_CENTER_X - sideHalf, y: backBottom },
+          { x: cornerBackLeftX, y: backBottom },
+        ],
+        shadowPts: [
+          { x: FELT_LEFT + cj, y: FELT_BOTTOM },
+          { x: TABLE_CENTER_X - sj, y: FELT_BOTTOM },
+          { x: TABLE_CENTER_X - sj + 4, y: FELT_BOTTOM - 16 },
+          { x: FELT_LEFT + cj - 4, y: FELT_BOTTOM - 16 },
+        ],
+        gradStart: { x: 0, y: backBottom },
+        gradEnd: { x: 0, y: FELT_BOTTOM },
+        shadowGradStart: { x: 0, y: FELT_BOTTOM },
+        shadowGradEnd: { x: 0, y: FELT_BOTTOM - 16 },
+        isTopOrLeft: false,
+      },
+      // Bottom-right bank
+      {
+        pts: [
+          { x: TABLE_CENTER_X + sj, y: FELT_BOTTOM },
+          { x: FELT_RIGHT - cj, y: FELT_BOTTOM },
+          { x: cornerBackRightX, y: backBottom },
+          { x: TABLE_CENTER_X + sideHalf, y: backBottom },
+        ],
+        shadowPts: [
+          { x: TABLE_CENTER_X + sj, y: FELT_BOTTOM },
+          { x: FELT_RIGHT - cj, y: FELT_BOTTOM },
+          { x: FELT_RIGHT - cj + 4, y: FELT_BOTTOM - 16 },
+          { x: TABLE_CENTER_X + sj - 4, y: FELT_BOTTOM - 16 },
+        ],
+        gradStart: { x: 0, y: backBottom },
+        gradEnd: { x: 0, y: FELT_BOTTOM },
+        shadowGradStart: { x: 0, y: FELT_BOTTOM },
+        shadowGradEnd: { x: 0, y: FELT_BOTTOM - 16 },
+        isTopOrLeft: false,
+      },
+      // Left bank
+      {
+        pts: [
+          { x: backLeft, y: cornerBackTopY },
+          { x: FELT_LEFT, y: FELT_TOP + cj },
+          { x: FELT_LEFT, y: FELT_BOTTOM - cj },
+          { x: backLeft, y: cornerBackBottomY },
+        ],
+        shadowPts: [
+          { x: FELT_LEFT, y: FELT_TOP + cj },
+          { x: FELT_LEFT, y: FELT_BOTTOM - cj },
+          { x: FELT_LEFT + 17, y: FELT_BOTTOM - cj + 4 },
+          { x: FELT_LEFT + 17, y: FELT_TOP + cj - 4 },
+        ],
+        gradStart: { x: backLeft, y: 0 },
+        gradEnd: { x: FELT_LEFT, y: 0 },
+        shadowGradStart: { x: FELT_LEFT, y: 0 },
+        shadowGradEnd: { x: FELT_LEFT + 17, y: 0 },
+        isTopOrLeft: true,
+      },
+      // Right bank
+      {
+        pts: [
+          { x: FELT_RIGHT, y: FELT_TOP + cj },
+          { x: backRight, y: cornerBackTopY },
+          { x: backRight, y: cornerBackBottomY },
+          { x: FELT_RIGHT, y: FELT_BOTTOM - cj },
+        ],
+        shadowPts: [
+          { x: FELT_RIGHT, y: FELT_TOP + cj },
+          { x: FELT_RIGHT, y: FELT_BOTTOM - cj },
+          { x: FELT_RIGHT - 17, y: FELT_BOTTOM - cj + 4 },
+          { x: FELT_RIGHT - 17, y: FELT_TOP + cj - 4 },
+        ],
+        gradStart: { x: backRight, y: 0 },
+        gradEnd: { x: FELT_RIGHT, y: 0 },
+        shadowGradStart: { x: FELT_RIGHT, y: 0 },
+        shadowGradEnd: { x: FELT_RIGHT - 17, y: 0 },
+        isTopOrLeft: false,
+      },
+    ];
+
+    // 1. Polygon-accurate soft drop shadows cast from each cushion bank onto the felt
+    //    (stops cleanly at pocket openings instead of spanning across pocket mouths)
+    for (const bank of banks) {
+      ctx.save();
       ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+      ctx.moveTo(bank.shadowPts[0].x, bank.shadowPts[0].y);
+      for (let i = 1; i < bank.shadowPts.length; i++) {
+        ctx.lineTo(bank.shadowPts[i].x, bank.shadowPts[i].y);
+      }
       ctx.closePath();
-      ctx.fillStyle = bankColor;
+      const sg = ctx.createLinearGradient(
+        bank.shadowGradStart.x,
+        bank.shadowGradStart.y,
+        bank.shadowGradEnd.x,
+        bank.shadowGradEnd.y
+      );
+      sg.addColorStop(0, bank.isTopOrLeft ? 'rgba(0, 0, 0, 0.44)' : 'rgba(0, 0, 0, 0.36)');
+      sg.addColorStop(0.42, 'rgba(0, 0, 0, 0.16)');
+      sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = sg;
       ctx.fill();
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. 3D K66 cushion bank profile shading (wood seam -> crown -> nose ridge -> sloped underside)
+    const seamColor = this.shadeHex(theme.bankColor, -0.55);
+    const backSlope = this.shadeHex(theme.bankColor, -0.14);
+    const crownLit = this.shadeHex(theme.bankHighlight, 0.14);
+    const midCloth = theme.bankColor;
+    const noseEdge = this.shadeHex(theme.bankHighlight, 0.28);
+    const noseUnderside = this.shadeHex(theme.bankColor, -0.45);
+
+    const traceRoundedKnucklePoly = (pts: Vec2[]) => {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const prev = pts[(i + pts.length - 1) % pts.length];
+        const curr = pts[i];
+        const next = pts[(i + 1) % pts.length];
+        const isKnuckleCorner =
+          curr.y === FELT_TOP ||
+          curr.y === FELT_BOTTOM ||
+          curr.x === FELT_LEFT ||
+          curr.x === FELT_RIGHT;
+        if (!isKnuckleCorner) {
+          if (i === 0) ctx.moveTo(curr.x, curr.y);
+          else ctx.lineTo(curr.x, curr.y);
+          continue;
+        }
+        const d1 = Math.hypot(prev.x - curr.x, prev.y - curr.y) || 1;
+        const d2 = Math.hypot(next.x - curr.x, next.y - curr.y) || 1;
+        const f1 = Math.min(4.5, d1 * 0.35);
+        const f2 = Math.min(4.5, d2 * 0.35);
+        const p1x = curr.x + ((prev.x - curr.x) / d1) * f1;
+        const p1y = curr.y + ((prev.y - curr.y) / d1) * f1;
+        const p2x = curr.x + ((next.x - curr.x) / d2) * f2;
+        const p2y = curr.y + ((next.y - curr.y) / d2) * f2;
+        if (i === 0) ctx.moveTo(p1x, p1y);
+        else ctx.lineTo(p1x, p1y);
+        ctx.quadraticCurveTo(curr.x, curr.y, p2x, p2y);
+      }
+      ctx.closePath();
     };
 
-    drawPoly([
-      { x: cornerBackLeftX, y: backTop },
-      { x: TABLE_CENTER_X - sideHalf, y: backTop },
-      { x: TABLE_CENTER_X - sj, y: FELT_TOP },
-      { x: FELT_LEFT + cj, y: FELT_TOP },
-    ]);
-    drawPoly([
-      { x: TABLE_CENTER_X + sideHalf, y: backTop },
-      { x: cornerBackRightX, y: backTop },
-      { x: FELT_RIGHT - cj, y: FELT_TOP },
-      { x: TABLE_CENTER_X + sj, y: FELT_TOP },
-    ]);
-    drawPoly([
-      { x: FELT_LEFT + cj, y: FELT_BOTTOM },
-      { x: TABLE_CENTER_X - sj, y: FELT_BOTTOM },
-      { x: TABLE_CENTER_X - sideHalf, y: backBottom },
-      { x: cornerBackLeftX, y: backBottom },
-    ]);
-    drawPoly([
-      { x: TABLE_CENTER_X + sj, y: FELT_BOTTOM },
-      { x: FELT_RIGHT - cj, y: FELT_BOTTOM },
-      { x: cornerBackRightX, y: backBottom },
-      { x: TABLE_CENTER_X + sideHalf, y: backBottom },
-    ]);
-    drawPoly([
-      { x: backLeft, y: cornerBackTopY },
-      { x: FELT_LEFT, y: FELT_TOP + cj },
-      { x: FELT_LEFT, y: FELT_BOTTOM - cj },
-      { x: backLeft, y: cornerBackBottomY },
-    ]);
-    drawPoly([
-      { x: FELT_RIGHT, y: FELT_TOP + cj },
-      { x: backRight, y: cornerBackTopY },
-      { x: backRight, y: cornerBackBottomY },
-      { x: FELT_RIGHT, y: FELT_BOTTOM - cj },
-    ]);
+    for (const bank of banks) {
+      ctx.save();
+      traceRoundedKnucklePoly(bank.pts);
 
-    ctx.strokeStyle = bankHighlight;
-    ctx.lineWidth = 1.6;
+      const bg = ctx.createLinearGradient(
+        bank.gradStart.x,
+        bank.gradStart.y,
+        bank.gradEnd.x,
+        bank.gradEnd.y
+      );
+      bg.addColorStop(0, seamColor);
+      bg.addColorStop(0.14, backSlope);
+      bg.addColorStop(0.46, bank.isTopOrLeft ? crownLit : this.shadeHex(theme.bankHighlight, 0.04));
+      bg.addColorStop(0.76, midCloth);
+      bg.addColorStop(0.89, noseEdge);
+      bg.addColorStop(1, noseUnderside);
+      ctx.fillStyle = bg;
+      ctx.fill();
+
+      // Subtle dark outline separating cushion from pocket well
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.5)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Crisp wood-rail apron contact shadow along outer cushion seam
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.52)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      if (bank.gradStart.y === backTop || bank.gradStart.y === backBottom) {
+        ctx.moveTo(FELT_LEFT - railDepth, bank.gradStart.y);
+        ctx.lineTo(FELT_RIGHT + railDepth, bank.gradStart.y);
+      } else {
+        ctx.moveTo(bank.gradStart.x, FELT_TOP - railDepth);
+        ctx.lineTo(bank.gradStart.x, FELT_BOTTOM + railDepth);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3. Crisp cushion nose specular highlight along straight playing edges
+    ctx.save();
     ctx.lineCap = 'round';
     for (const seg of cushions) {
       if (seg.isJaw) continue;
+      // Compute inward unit offset so highlight sits right atop the nose bevel ridge
+      const isHorizontal = Math.abs(seg.a.y - seg.b.y) < 1;
+      let ox = 0;
+      let oy = 0;
+      if (isHorizontal) oy = seg.a.y < TABLE_CENTER_Y ? -1.8 : 1.8;
+      else ox = seg.a.x < TABLE_CENTER_X ? -1.8 : 1.8;
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(seg.a.x + ox, seg.a.y + oy);
+      ctx.lineTo(seg.b.x + ox, seg.b.y + oy);
+      ctx.stroke();
+
+      ctx.strokeStyle = theme.bankHighlight;
+      ctx.globalAlpha = 0.58;
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(seg.a.x, seg.a.y);
       ctx.lineTo(seg.b.x, seg.b.y);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
+
+    // 4. Vulcanized dark rubber/neoprene pocket jaw facings + subtle cloth bevel at jaw corners
+    for (const seg of cushions) {
+      if (!seg.isJaw) continue;
+      const dx = seg.b.x - seg.a.x;
+      const dy = seg.b.y - seg.a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      // Unit normal pointing toward the nearest pocket well (facing the jaw cheek)
+      let nx = -dy / len;
+      let ny = dx / len;
+      const midX = (seg.a.x + seg.b.x) * 0.5;
+      const midY = (seg.a.y + seg.b.y) * 0.5;
+      let nearest = this.cachedPockets[0];
+      let bestDist = Infinity;
+      for (const p of this.cachedPockets) {
+        const d = Math.hypot(p.pos.x - midX, p.pos.y - midY);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = p;
+        }
+      }
+      if (nearest && (nearest.pos.x - midX) * nx + (nearest.pos.y - midY) * ny < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+
+      // Soft cushioned neoprene facing pad along the jaw cheek facing the pocket mouth
+      ctx.strokeStyle = '#15181d';
+      ctx.lineWidth = 3.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(seg.a.x + nx * 1.1, seg.a.y + ny * 1.1);
+      ctx.lineTo(seg.b.x + nx * 1.1, seg.b.y + ny * 1.1);
+      ctx.stroke();
+
+      // Inner cushioned sheen edge along neoprene facing
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(seg.a.x + nx * 2.4, seg.a.y + ny * 2.4);
+      ctx.lineTo(seg.b.x + nx * 2.4, seg.b.y + ny * 2.4);
+      ctx.stroke();
+
+      // Soft rounded cloth-over-rubber knuckle highlight at jaw point entry
+      ctx.beginPath();
+      ctx.arc(seg.a.x, seg.a.y, 2.7, 0, Math.PI * 2);
+      ctx.fillStyle = this.shadeHex(theme.bankHighlight, 0.22);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.lineWidth = 0.7;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawPocketCastings(
+    ctx: CanvasRenderingContext2D,
+    pockets: Pocket[],
+    spec: TableModelSpec
+  ): void {
+    const outerR = 24;
+    const railInner = FELT_LEFT - 20; // 40px wood rail inner boundary
+    const stops = spec.pocketPlateStops;
+
+    const findPocket = (id: Pocket['id']) => pockets.find((p) => p.id === id);
+
+    const drawCornerCasting = (pocket: Pocket, sx: number, sy: number) => {
+      const ci = spec.cornerInset;
+      const cr = pocket.radius;
+      const jawBack = FELT_LEFT + spec.cornerJaw - spec.cornerBackShift;
+      const wingLen = jawBack + 24;
+
+      ctx.save();
+      // Clip to outer table rounded rect so corner metal wraps flush with table edge
+      this.drawRoundedRect(ctx, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, outerR);
+      ctx.clip();
+
+      // Mirror into top-left corner coordinate frame
+      if (sx < 0) {
+        ctx.translate(CANVAS_WIDTH, 0);
+        ctx.scale(-1, 1);
+      }
+      if (sy < 0) {
+        ctx.translate(0, CANVAS_HEIGHT);
+        ctx.scale(1, -1);
+      }
+
+      // CRITICAL: Restrict casting & rubber liner strictly to the outer wooden rail frame
+      // (x <= 40 || y <= 40) so nothing ever overlaps onto the felt or cushion cloth!
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(wingLen + 20, 0);
+      ctx.lineTo(wingLen + 20, railInner);
+      ctx.lineTo(railInner, railInner);
+      ctx.lineTo(railInner, wingLen + 20);
+      ctx.lineTo(0, wingLen + 20);
+      ctx.closePath();
+      ctx.clip();
+
+      // Outer brushed metallic corner casting plate with tapered wood-rail wings
+      const metalGrad = ctx.createLinearGradient(0, 0, wingLen * 0.85, wingLen * 0.85);
+      metalGrad.addColorStop(0, stops[2]);
+      metalGrad.addColorStop(0.28, stops[1]);
+      metalGrad.addColorStop(0.56, stops[2]);
+      metalGrad.addColorStop(0.84, stops[3]);
+      metalGrad.addColorStop(1, stops[0]);
+
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(wingLen, 0);
+      ctx.quadraticCurveTo(wingLen - 4, railInner * 0.68, wingLen - 16, railInner);
+      ctx.lineTo(railInner, railInner);
+      ctx.lineTo(railInner, wingLen - 16);
+      ctx.quadraticCurveTo(railInner * 0.68, wingLen - 4, 0, wingLen);
+      ctx.closePath();
+      ctx.fillStyle = metalGrad;
+      ctx.fill();
+
+      // Subtle dark wood-joint seam along outer casting border
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Curved specular highlight along casting shoulder
+      ctx.beginPath();
+      ctx.arc(ci, ci, cr + 13.5, Math.PI * 0.92, Math.PI * 1.58, false);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Tiny flush metallic rivets on the rail wings
+      const rivets: Vec2[] = [
+        { x: wingLen - 16, y: 12 },
+        { x: wingLen - 19, y: 29 },
+        { x: 12, y: wingLen - 16 },
+        { x: 29, y: wingLen - 19 },
+      ];
+      for (const rv of rivets) {
+        ctx.beginPath();
+        ctx.arc(rv.x, rv.y, 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(rv.x - 0.3, rv.y - 0.3, 1.0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.fill();
+      }
+
+      // Punch out the pocket hole interior so the deep gully well shows cleanly
+      ctx.beginPath();
+      ctx.arc(ci, ci, cr + 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#08090c';
+      ctx.fill();
+
+      // Thick molded dark leather/rubber pocket liner collar along the outer arc ONLY
+      ctx.beginPath();
+      ctx.arc(ci, ci, cr + 4.8, 0.5 * Math.PI, 2.0 * Math.PI, false);
+      ctx.strokeStyle = '#1b1d22';
+      ctx.lineWidth = 7.4;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(ci, ci, cr + 7.2, 0.65 * Math.PI, 1.85 * Math.PI, false);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Clean dark seam between casting metal & rubber liner
+      ctx.beginPath();
+      ctx.arc(ci, ci, cr + 8.5, 0.55 * Math.PI, 1.95 * Math.PI, false);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.68)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      // Redraw the recessed pocket well interior cleanly inside the liner opening
+      ctx.beginPath();
+      ctx.arc(ci, ci, cr, 0, Math.PI * 2);
+      ctx.clip();
+      const holeGrad = ctx.createRadialGradient(ci, ci, cr * 0.12, ci, ci, cr);
+      holeGrad.addColorStop(0, '#010102');
+      holeGrad.addColorStop(0.62, '#060709');
+      holeGrad.addColorStop(0.88, '#14171c');
+      holeGrad.addColorStop(1, '#2a2e36');
+      ctx.fillStyle = holeGrad;
+      ctx.fillRect(ci - cr, ci - cr, cr * 2, cr * 2);
+
+      ctx.restore();
+    };
+
+    const drawSideCasting = (pocket: Pocket, isBottom: boolean) => {
+      const si = spec.sideInset;
+      const sr = pocket.radius;
+      const plateHalf = spec.sideBackHalf + 26;
+
+      ctx.save();
+      // Clip to outer table rounded rect
+      this.drawRoundedRect(ctx, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT, outerR);
+      ctx.clip();
+
+      // Mirror into top-center coordinate frame centered at (TABLE_CENTER_X, 0)
+      if (isBottom) {
+        ctx.translate(TABLE_CENTER_X, CANVAS_HEIGHT);
+        ctx.scale(1, -1);
+      } else {
+        ctx.translate(TABLE_CENTER_X, 0);
+      }
+
+      // CRITICAL: Restrict side casting & rubber liner strictly to outer wood rail (y <= 40)
+      ctx.beginPath();
+      ctx.rect(-plateHalf - 10, 0, (plateHalf + 10) * 2, railInner);
+      ctx.clip();
+
+      // Flush sculpted metallic side-pocket plate with tapered wings
+      const metalGrad = ctx.createLinearGradient(-plateHalf, 0, plateHalf, railInner);
+      metalGrad.addColorStop(0, stops[3]);
+      metalGrad.addColorStop(0.28, stops[2]);
+      metalGrad.addColorStop(0.5, stops[1]);
+      metalGrad.addColorStop(0.72, stops[2]);
+      metalGrad.addColorStop(1, stops[3]);
+
+      ctx.beginPath();
+      ctx.moveTo(-plateHalf, 0);
+      ctx.lineTo(plateHalf, 0);
+      ctx.quadraticCurveTo(plateHalf - 4, railInner * 0.65, plateHalf - 12, railInner);
+      ctx.lineTo(-(plateHalf - 12), railInner);
+      ctx.quadraticCurveTo(-(plateHalf - 4), railInner * 0.65, -plateHalf, 0);
+      ctx.closePath();
+      ctx.fillStyle = metalGrad;
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+
+      // Top brushed specular sheen along curved shoulder
+      ctx.beginPath();
+      ctx.arc(0, si, sr + 12.5, Math.PI * 1.15, Math.PI * 1.85, false);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Tiny flush rivets on left & right wings
+      for (const rx of [-(plateHalf - 13), plateHalf - 13]) {
+        for (const ry of [12, 29]) {
+          ctx.beginPath();
+          ctx.arc(rx, ry, 1.6, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(rx - 0.3, ry - 0.3, 0.9, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+          ctx.fill();
+        }
+      }
+
+      // Molded dark rubber/leather pocket liner collar ONLY on outer rail-side arc
+      ctx.beginPath();
+      ctx.arc(0, si, sr + 4.4, Math.PI * 0.92, Math.PI * 2.08, false);
+      ctx.strokeStyle = '#1b1d22';
+      ctx.lineWidth = 7.0;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, si, sr + 6.8, Math.PI * 1.06, Math.PI * 1.94, false);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, si, sr + 8.0, Math.PI * 0.98, Math.PI * 2.02, false);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.68)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
+
+      // Clean dark recessed pocket well interior inside the liner
+      ctx.beginPath();
+      ctx.arc(0, si, sr, 0, Math.PI * 2);
+      ctx.clip();
+      const holeGrad = ctx.createRadialGradient(0, si, sr * 0.12, 0, si, sr);
+      holeGrad.addColorStop(0, '#010102');
+      holeGrad.addColorStop(0.62, '#060709');
+      holeGrad.addColorStop(0.88, '#14171c');
+      holeGrad.addColorStop(1, '#2a2e36');
+      ctx.fillStyle = holeGrad;
+      ctx.fillRect(-sr, si - sr, sr * 2, sr * 2);
+
+      ctx.restore();
+    };
+
+    const tl = findPocket('TL');
+    const tr = findPocket('TR');
+    const bl = findPocket('BL');
+    const br = findPocket('BR');
+    const tc = findPocket('TC');
+    const bc = findPocket('BC');
+
+    if (tl) drawCornerCasting(tl, 1, 1);
+    if (tr) drawCornerCasting(tr, -1, 1);
+    if (bl) drawCornerCasting(bl, 1, -1);
+    if (br) drawCornerCasting(br, -1, -1);
+    if (tc) drawSideCasting(tc, false);
+    if (bc) drawSideCasting(bc, true);
   }
 
   private drawRailDiamonds(ctx: CanvasRenderingContext2D): void {
@@ -349,16 +1127,41 @@ export class PoolRenderer {
       ctx.save();
       ctx.translate(x, y);
       ctx.rotate(Math.PI / 4);
-      ctx.fillStyle = '#e5c17d';
+
+      // Dark recessed wood inlay groove
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+      ctx.fillRect(-4.6, -4.6, 9.2, 9.2);
+
+      // Base pearl/brass diamond body
+      ctx.fillStyle = '#e7c98a';
       ctx.fillRect(-3.6, -3.6, 7.2, 7.2);
-      ctx.strokeStyle = '#73531f';
-      ctx.lineWidth = 0.8;
-      ctx.strokeRect(-3.6, -3.6, 7.2, 7.2);
+
+      // Two-tone beveled facets
+      ctx.beginPath();
+      ctx.moveTo(-3.6, -3.6);
+      ctx.lineTo(3.6, -3.6);
+      ctx.lineTo(-3.6, 3.6);
+      ctx.closePath();
+      ctx.fillStyle = '#f8e7be';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(3.6, -3.6);
+      ctx.lineTo(3.6, 3.6);
+      ctx.lineTo(-3.6, 3.6);
+      ctx.closePath();
+      ctx.fillStyle = '#b48a3e';
+      ctx.fill();
+
+      // Subtle central glint
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.fillRect(-1.4, -1.4, 2.0, 2.0);
+
       ctx.restore();
     };
 
-    const topY = 23;
-    const bottomY = CANVAS_HEIGHT - 23;
+    const topY = 20;
+    const bottomY = CANVAS_HEIGHT - 20;
     for (let i = 1; i <= 7; i++) {
       if (i === 4) continue;
       const x = FELT_LEFT + (FELT_WIDTH / 8) * i;
@@ -366,8 +1169,8 @@ export class PoolRenderer {
       drawDiamond(x, bottomY);
     }
 
-    const leftX = 23;
-    const rightX = CANVAS_WIDTH - 23;
+    const leftX = 20;
+    const rightX = CANVAS_WIDTH - 20;
     for (let i = 1; i <= 3; i++) {
       const y = FELT_TOP + (FELT_HEIGHT / 4) * i;
       drawDiamond(leftX, y);
@@ -375,48 +1178,44 @@ export class PoolRenderer {
     }
   }
 
-  private drawPockets(
-    ctx: CanvasRenderingContext2D,
-    pockets: Pocket[],
-    spec: TableModelSpec
-  ): void {
-    const stops = spec.pocketPlateStops;
-    for (const pocket of pockets) {
-      const brassGrad = ctx.createRadialGradient(
-        pocket.pos.x,
-        pocket.pos.y,
-        pocket.radius * 0.72,
-        pocket.pos.x,
-        pocket.pos.y,
-        pocket.radius + 9
-      );
-      brassGrad.addColorStop(0, stops[0]);
-      brassGrad.addColorStop(0.55, stops[1]);
-      brassGrad.addColorStop(0.85, stops[2]);
-      brassGrad.addColorStop(1, stops[3]);
+  private drawBrandNameplate(ctx: CanvasRenderingContext2D, spec: TableModelSpec): void {
+    // Metallic brand nameplate centered on bottom rail between diamonds 5 & 6 (x = 802.5)
+    const plateW = 104;
+    const plateH = 16;
+    const plateX = 802.5 - plateW * 0.5;
+    const plateY = CANVAS_HEIGHT - 20 - plateH * 0.5;
+    ctx.save();
 
+    // Recessed bezel shadow
+    this.drawRoundedRect(ctx, plateX - 1, plateY - 1, plateW + 2, plateH + 2, 4.5);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+    ctx.fill();
+
+    this.drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 3.8);
+    const plateGrad = ctx.createLinearGradient(0, plateY, 0, plateY + plateH);
+    plateGrad.addColorStop(0, '#2a313a');
+    plateGrad.addColorStop(0.5, '#0e1217');
+    plateGrad.addColorStop(1, '#20262e');
+    ctx.fillStyle = plateGrad;
+    ctx.fill();
+    ctx.strokeStyle = spec.plateAccent;
+    ctx.lineWidth = 1.05;
+    ctx.stroke();
+
+    // Corner mounting screw dots
+    for (const sx of [plateX + 4.5, plateX + plateW - 4.5]) {
       ctx.beginPath();
-      ctx.arc(pocket.pos.x, pocket.pos.y, pocket.radius + 7, 0, Math.PI * 2);
-      ctx.fillStyle = brassGrad;
-      ctx.fill();
-
-      const holeGrad = ctx.createRadialGradient(
-        pocket.pos.x,
-        pocket.pos.y,
-        4,
-        pocket.pos.x,
-        pocket.pos.y,
-        pocket.radius
-      );
-      holeGrad.addColorStop(0, '#020202');
-      holeGrad.addColorStop(0.75, '#0b0b0b');
-      holeGrad.addColorStop(1, '#1c1c1c');
-
-      ctx.beginPath();
-      ctx.arc(pocket.pos.x, pocket.pos.y, pocket.radius, 0, Math.PI * 2);
-      ctx.fillStyle = holeGrad;
+      ctx.arc(sx, plateY + plateH * 0.5, 1.3, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
       ctx.fill();
     }
+
+    ctx.fillStyle = spec.plateAccent;
+    ctx.font = '800 8.2px "JetBrains Mono", "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`${spec.badgeText} ${spec.pocketInches}`, 802.5, CANVAS_HEIGHT - 19.5);
+    ctx.restore();
   }
 
   public render(opts: RenderOptions): void {
@@ -426,6 +1225,7 @@ export class PoolRenderer {
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
+      this.tableCacheKey = '';
     }
     const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -433,7 +1233,9 @@ export class PoolRenderer {
     this.cachedPockets = opts.pockets;
     this.cachedCushions = opts.cushions;
     this.currentTableModel = opts.state.tableModel ?? this.currentTableModel;
-    this.drawTable(ctx);
+
+    const cachedTable = this.ensureTableCache(dpr);
+    ctx.drawImage(cachedTable, 0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
 
     const cueBall = opts.balls.find((b) => b.isCue);
 
@@ -864,7 +1666,7 @@ export class PoolRenderer {
       const arrowLen = 78;
       const ex = cueBall.pos.x + Math.cos(launchAngle) * arrowLen;
       const ey = cueBall.pos.y + Math.sin(launchAngle) * arrowLen;
-      const sqColor = squirtDeg > 1.5 ? '#fbbf24' : '#38bdf8';
+      const sqColor = squirtDeg > 0.9 ? '#fbbf24' : '#38bdf8';
 
       ctx.beginPath();
       ctx.moveTo(cueBall.pos.x, cueBall.pos.y);
@@ -938,6 +1740,119 @@ export class PoolRenderer {
         ctx.setLineDash([4, 4]);
         ctx.stroke();
         ctx.setLineDash([]);
+      }
+
+      // Subtle "ăn gian lỗ" usable mouth span & entry target dot when aiming a legal ball into a pocket
+      if (isLegal) {
+        const cheat = evaluatePocketCheatEntry(
+          ray.hitBall.pos,
+          ray.targetDir,
+          opts.balls,
+          opts.pockets,
+          opts.cushions,
+          opts.state.tableModel ?? 'aplus',
+          ray.hitBall.id
+        );
+        if (cheat) {
+          const mouthDx = cheat.jawRight.x - cheat.jawLeft.x;
+          const mouthDy = cheat.jawRight.y - cheat.jawLeft.y;
+          const mouthLen = Math.hypot(mouthDx, mouthDy) || 1;
+          const ux = mouthDx / mouthLen;
+          const uy = mouthDy / mouthLen;
+          const inset = Math.min(BALL_RADIUS * 0.45, mouthLen * 0.28);
+          const sAx = cheat.jawLeft.x + ux * inset;
+          const sAy = cheat.jawLeft.y + uy * inset;
+          const sBx = cheat.jawRight.x - ux * inset;
+          const sBy = cheat.jawRight.y - uy * inset;
+          const midX = (cheat.jawLeft.x + cheat.jawRight.x) * 0.5;
+          const midY = (cheat.jawLeft.y + cheat.jawRight.y) * 0.5;
+
+          const zoneColor =
+            cheat.zone === 'center'
+              ? '#4ade80'
+              : cheat.zone === 'tight_knuckle'
+                ? '#fbbf24'
+                : '#38bdf8';
+
+          // Usable mouth span guide
+          ctx.beginPath();
+          ctx.moveTo(sAx, sAy);
+          ctx.lineTo(sBx, sBy);
+          ctx.strokeStyle = 'rgba(224, 242, 254, 0.58)';
+          ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 3]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Tiny knuckle boundary ticks & center notch
+          for (const [tx, ty] of [
+            [sAx, sAy],
+            [sBx, sBy],
+          ]) {
+            ctx.beginPath();
+            ctx.arc(tx, ty, 2.2, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+            ctx.fill();
+          }
+          ctx.beginPath();
+          ctx.arc(midX, midY, 1.8, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(74, 222, 128, 0.78)';
+          ctx.fill();
+
+          // Glowing entry target dot
+          ctx.save();
+          ctx.shadowColor = zoneColor;
+          ctx.shadowBlur = 8;
+          ctx.beginPath();
+          ctx.arc(cheat.entryPoint.x, cheat.entryPoint.y, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = zoneColor;
+          ctx.fill();
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.restore();
+
+          // Compact inward-offset micro-tag for cheated / tight-knuckle entries
+          if (cheat.zone !== 'center') {
+            const pocket = opts.pockets.find((p) => p.id === cheat.pocketId);
+            if (pocket) {
+              const label =
+                cheat.zone === 'cheat_left'
+                  ? 'Ăn lỗ trái'
+                  : cheat.zone === 'cheat_right'
+                    ? 'Ăn lỗ phải'
+                    : 'Cạ mỏm • Đánh nhẹ';
+              const ang = Math.atan2(
+                TABLE_CENTER_Y - pocket.pos.y,
+                TABLE_CENTER_X - pocket.pos.x
+              );
+              const tagDist = pocket.radius + 26;
+              ctx.font = '700 10px "Be Vietnam Pro", "Segoe UI", system-ui, sans-serif';
+              const tw = ctx.measureText(label).width + 12;
+              const th = 18;
+              const tx = clamp(
+                pocket.pos.x + Math.cos(ang) * tagDist,
+                FELT_LEFT + tw * 0.5 + 4,
+                FELT_RIGHT - tw * 0.5 - 4
+              );
+              const ty = clamp(
+                pocket.pos.y + Math.sin(ang) * tagDist,
+                FELT_TOP + th * 0.5 + 4,
+                FELT_BOTTOM - th * 0.5 - 4
+              );
+              this.drawRoundedRect(ctx, tx - tw * 0.5, ty - th * 0.5, tw, th, 9);
+              ctx.fillStyle = 'rgba(8, 16, 14, 0.84)';
+              ctx.fill();
+              ctx.strokeStyle = zoneColor;
+              ctx.lineWidth = 1.1;
+              ctx.stroke();
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillStyle = zoneColor;
+              ctx.fillText(label, tx, ty + 0.5);
+            }
+          }
+        }
       }
     }
 

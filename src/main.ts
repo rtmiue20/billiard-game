@@ -77,7 +77,7 @@ const quickChatBar = requireEl<HTMLDivElement>('quick-chat-bar');
 
 // Canvas & 4 essential controls
 const canvas = requireEl<HTMLCanvasElement>('pool-canvas');
-const controlSidebar = document.querySelector<HTMLElement>('.control-sidebar');
+const controlSidebars = Array.from(document.querySelectorAll<HTMLElement>('.control-sidebar'));
 const btnCuePlay = requireEl<HTMLButtonElement>('btn-cue-play');
 const btnCueBreak = requireEl<HTMLButtonElement>('btn-cue-break');
 const btnCueJump = requireEl<HTMLButtonElement>('btn-cue-jump');
@@ -342,6 +342,7 @@ function showGameScreen(): void {
   gameScreen.classList.remove('hidden');
   hideModal(variantSetupModal);
   syncInputLock();
+  requestAutoFullscreen(false);
   window.requestAnimationFrame(() => syncPowerBar(lastPower));
 }
 
@@ -1092,10 +1093,12 @@ function syncHud(state: GameState, balls: Ball[]): void {
     : 'Chỉ lỗ Bi chốt: Tắt';
   buildSettingsTableGrid(state.tableModel ?? 'aplus', isOnline);
 
-  if (controlSidebar) {
+  if (controlSidebars.length > 0) {
     const locked =
       state.isAiTurn || (isOnline && state.currentPlayer !== game.getLocalSeat());
-    controlSidebar.classList.toggle('disabled', locked);
+    for (const sidebar of controlSidebars) {
+      sidebar.classList.toggle('disabled', locked);
+    }
     if (
       locked ||
       state.phase === 'SIMULATING' ||
@@ -1253,8 +1256,8 @@ function updateSpinPhysicsReadout(spin: CueSpin, overrideSkinId?: CueSkinId): vo
     spinSquirtReadout.textContent = 'Độ bạt ngang: 0.0° • Ngắm thẳng tâm cơ';
     return;
   }
-  const level = squirtDeg >= 2.0 ? 'nhiều' : squirtDeg >= 0.9 ? 'vừa' : 'rất ít';
-  spinSquirtReadout.classList.add(squirtDeg >= 1.8 ? 'high' : 'low');
+  const level = squirtDeg >= 1.25 ? 'nhiều' : squirtDeg >= 0.5 ? 'vừa' : 'rất ít';
+  spinSquirtReadout.classList.add(squirtDeg >= 1.1 ? 'high' : 'low');
   spinSquirtReadout.textContent =
     spin.x > 0
       ? `Bi bạt Trái ~${squirtDeg.toFixed(1)}° → Trừ phê sang Phải (${level})`
@@ -1744,20 +1747,118 @@ btnMute.addEventListener('click', () => {
   if (dot) dot.classList.toggle('on', !muted);
 });
 
-// Fullscreen toggle for mobile browsers
+// Cross-browser auto-fullscreen support (respects manual exit via Esc or toggle)
+interface FullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitFullscreenEnabled?: boolean;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+interface FullscreenElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+const fsDoc = document as FullscreenDocument;
+const fsRoot = document.documentElement as FullscreenElement;
+
+function getFullscreenElement(): Element | null {
+  return document.fullscreenElement ?? fsDoc.webkitFullscreenElement ?? null;
+}
+
+function isFullscreenSupported(): boolean {
+  return Boolean(
+    (document.fullscreenEnabled || fsDoc.webkitFullscreenEnabled) &&
+      (fsRoot.requestFullscreen || fsRoot.webkitRequestFullscreen)
+  );
+}
+
+let userExitedFullscreen = false;
+let wasFullscreen = Boolean(getFullscreenElement());
+
+function requestAutoFullscreen(force = false): void {
+  if (!isFullscreenSupported()) return;
+  if (getFullscreenElement()) return;
+  if (!force && userExitedFullscreen) return;
+
+  try {
+    const res = fsRoot.requestFullscreen
+      ? fsRoot.requestFullscreen()
+      : fsRoot.webkitRequestFullscreen?.();
+    if (res && typeof (res as Promise<void>).catch === 'function') {
+      (res as Promise<void>).catch(() => {});
+    }
+  } catch {
+    // Ignore policy rejections outside user gestures
+  }
+
+  if (window.matchMedia('(pointer: coarse)').matches) {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (mode: string) => Promise<void>;
+    };
+    orientation?.lock?.('landscape')?.catch?.(() => {});
+  }
+}
+
+function exitAppFullscreen(): void {
+  userExitedFullscreen = true;
+  try {
+    const res = document.exitFullscreen
+      ? document.exitFullscreen()
+      : fsDoc.webkitExitFullscreen?.();
+    if (res && typeof (res as Promise<void>).catch === 'function') {
+      (res as Promise<void>).catch(() => {});
+    }
+  } catch {
+    // Ignore exit errors
+  }
+}
+
+const removeAutoFsGestureListeners = () => {
+  window.removeEventListener('pointerdown', onFirstGestureFullscreen, true);
+  window.removeEventListener('keydown', onFirstGestureFullscreen, true);
+};
+
+const onFirstGestureFullscreen = () => {
+  if (userExitedFullscreen || getFullscreenElement()) {
+    removeAutoFsGestureListeners();
+    return;
+  }
+  requestAutoFullscreen(false);
+  if (getFullscreenElement()) {
+    removeAutoFsGestureListeners();
+  }
+};
+
 const syncFullscreenLabel = () => {
-  const isFs = Boolean(document.fullscreenElement);
+  const isFs = Boolean(getFullscreenElement());
+  document.body.classList.toggle('is-fullscreen', isFs);
   btnFullscreen.textContent = isFs ? '✕ Thoát toàn màn hình' : '⛶ Toàn màn hình';
   btnFullscreen.setAttribute('aria-pressed', String(isFs));
+  if (wasFullscreen && !isFs) {
+    userExitedFullscreen = true;
+    removeAutoFsGestureListeners();
+  } else if (isFs) {
+    removeAutoFsGestureListeners();
+  }
+  wasFullscreen = isFs;
+  window.requestAnimationFrame(() => onViewportResize());
 };
-if (!document.fullscreenEnabled) {
+
+if (!isFullscreenSupported()) {
   btnFullscreen.classList.add('hidden');
 } else {
+  syncFullscreenLabel();
   btnFullscreen.addEventListener('click', () => {
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else document.documentElement.requestFullscreen().catch(() => {});
+    if (getFullscreenElement()) {
+      exitAppFullscreen();
+    } else {
+      userExitedFullscreen = false;
+      requestAutoFullscreen(true);
+    }
   });
   document.addEventListener('fullscreenchange', syncFullscreenLabel);
+  document.addEventListener('webkitfullscreenchange', syncFullscreenLabel);
+  window.addEventListener('pointerdown', onFirstGestureFullscreen, true);
+  window.addEventListener('keydown', onFirstGestureFullscreen, true);
 }
 
 // Shop filter/sort
@@ -2027,13 +2128,29 @@ powerTrack.addEventListener('pointercancel', () => {
   game.cancelCharge();
 });
 
-// Fine aim scrub slider
+// Fine aim scrub slider (supports vertical dial layout with horizontal fallback)
 let aimDragging = false;
-let aimLastX = 0;
-let aimTotalDx = 0;
+let aimLastPos = 0;
+let aimTotalDelta = 0;
 let aimAccumRad = 0;
 let aimTickOffset = 0;
 let aimDeltaFadeTimer: number | null = null;
+
+function isFineAimVertical(): boolean {
+  return fineAimSlider.clientHeight >= fineAimSlider.clientWidth;
+}
+
+function resetFineAimThumb(): void {
+  fineAimThumb.style.transform = isFineAimVertical() ? 'translateY(-50%)' : 'translateX(-50%)';
+}
+
+function applyFineAimTicks(): void {
+  if (isFineAimVertical()) {
+    fineAimTicks.style.backgroundPosition = `0 ${aimTickOffset.toFixed(1)}px`;
+  } else {
+    fineAimTicks.style.backgroundPosition = `${aimTickOffset.toFixed(1)}px 0`;
+  }
+}
 
 function setAimDeltaReadout(rad: number, active: boolean): void {
   const deg = (rad * 180) / Math.PI;
@@ -2054,7 +2171,7 @@ function nudgeFineAim(deltaRad: number, tickPx: number): void {
   game.adjustAimAngle(deltaRad);
   aimAccumRad += deltaRad;
   aimTickOffset = (aimTickOffset + tickPx) % 700;
-  fineAimTicks.style.backgroundPosition = `${aimTickOffset.toFixed(1)}px 0`;
+  applyFineAimTicks();
   setAimDeltaReadout(aimAccumRad, true);
   scheduleAimDeltaReset();
 }
@@ -2064,8 +2181,8 @@ fineAimSlider.addEventListener('pointerdown', (e) => {
   closeSpinPopover();
   if (aimDeltaFadeTimer !== null) window.clearTimeout(aimDeltaFadeTimer);
   aimDragging = true;
-  aimLastX = e.clientX;
-  aimTotalDx = 0;
+  aimLastPos = isFineAimVertical() ? e.clientY : e.clientX;
+  aimTotalDelta = 0;
   aimAccumRad = 0;
   fineAimSlider.classList.add('dragging');
   setAimDeltaReadout(0, true);
@@ -2073,28 +2190,38 @@ fineAimSlider.addEventListener('pointerdown', (e) => {
 });
 fineAimSlider.addEventListener('pointermove', (e) => {
   if (!aimDragging) return;
-  const dx = e.clientX - aimLastX;
-  aimLastX = e.clientX;
-  aimTotalDx += dx;
-  const deltaRad = dx * (e.shiftKey ? 0.0008 : 0.0026);
+  const vertical = isFineAimVertical();
+  const currentPos = vertical ? e.clientY : e.clientX;
+  const delta = currentPos - aimLastPos;
+  aimLastPos = currentPos;
+  aimTotalDelta += delta;
+  const deltaRad = delta * (e.shiftKey ? 0.0008 : 0.0026);
   game.adjustAimAngle(deltaRad);
   aimAccumRad += deltaRad;
-  aimTickOffset = (aimTickOffset + dx) % 700;
-  fineAimTicks.style.backgroundPosition = `${aimTickOffset.toFixed(1)}px 0`;
-  const maxShift = Math.max(12, fineAimSlider.clientWidth * 0.5 - 12);
-  fineAimThumb.style.transform = `translateX(calc(-50% + ${clamp(aimTotalDx, -maxShift, maxShift).toFixed(1)}px))`;
+  aimTickOffset = (aimTickOffset + delta) % 700;
+  applyFineAimTicks();
+  if (vertical) {
+    const maxShift = Math.max(14, fineAimSlider.clientHeight * 0.5 - 14);
+    fineAimThumb.style.transform = `translateY(calc(-50% + ${clamp(aimTotalDelta, -maxShift, maxShift).toFixed(1)}px))`;
+  } else {
+    const maxShift = Math.max(12, fineAimSlider.clientWidth * 0.5 - 12);
+    fineAimThumb.style.transform = `translateX(calc(-50% + ${clamp(aimTotalDelta, -maxShift, maxShift).toFixed(1)}px))`;
+  }
   setAimDeltaReadout(aimAccumRad, true);
 });
 const endFineAimDrag = (e: PointerEvent, allowTapNudge: boolean) => {
   if (!aimDragging) return;
-  if (allowTapNudge && Math.abs(aimTotalDx) < 3) {
+  if (allowTapNudge && Math.abs(aimTotalDelta) < 3) {
     const rect = fineAimSlider.getBoundingClientRect();
-    const side = e.clientX < rect.left + rect.width * 0.5 ? -1 : 1;
+    const vertical = isFineAimVertical();
+    const side = vertical
+      ? e.clientY < rect.top + rect.height * 0.5 ? -1 : 1
+      : e.clientX < rect.left + rect.width * 0.5 ? -1 : 1;
     nudgeFineAim(side * 0.003, side * 4);
   }
   aimDragging = false;
   fineAimSlider.classList.remove('dragging');
-  fineAimThumb.style.transform = 'translateX(-50%)';
+  resetFineAimThumb();
   scheduleAimDeltaReset();
 };
 fineAimSlider.addEventListener('pointerup', (e) => endFineAimDrag(e, true));
@@ -2109,15 +2236,26 @@ fineAimSlider.addEventListener(
   { passive: false }
 );
 fineAimSlider.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+  if (
+    e.key === 'ArrowUp' ||
+    e.key === 'ArrowDown' ||
+    e.key === 'ArrowLeft' ||
+    e.key === 'ArrowRight'
+  ) {
     e.preventDefault();
     e.stopPropagation();
-    const dir = e.key === 'ArrowLeft' ? -1 : 1;
+    const dir = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1;
     nudgeFineAim(dir * (e.shiftKey ? 0.001 : 0.003), dir * 5);
   }
 });
 
-const onViewportResize = () => syncPowerBar(lastPower);
+const onViewportResize = () => {
+  syncPowerBar(lastPower);
+  if (!aimDragging) {
+    resetFineAimThumb();
+    applyFineAimTicks();
+  }
+};
 window.addEventListener('resize', onViewportResize);
 window.addEventListener('orientationchange', onViewportResize);
 
@@ -2127,6 +2265,8 @@ const cleanupApp = () => {
   game.destroy();
   network.disconnect();
   document.removeEventListener('fullscreenchange', syncFullscreenLabel);
+  document.removeEventListener('webkitfullscreenchange', syncFullscreenLabel);
+  removeAutoFsGestureListeners();
   window.removeEventListener('resize', onViewportResize);
   window.removeEventListener('orientationchange', onViewportResize);
   window.removeEventListener('keydown', onGlobalKeyDown);

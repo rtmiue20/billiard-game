@@ -21,6 +21,7 @@ import {
   computeAimRay,
   computeCueShotSpeed,
   computeSquirtAngle,
+  evaluatePocketCheatEntry,
   stepPhysics,
 } from '../src/physics';
 import { createInitialGameState, getBallGroup, resolveShot } from '../src/rules';
@@ -949,5 +950,144 @@ describe('Multi-variant billiard modes (9-Ball, 10-Ball, Đánh Đền, Lá Bài
     expect(res.nextState.phase).toBe('GAME_OVER');
     expect(res.nextState.winner).toBe(2);
     expect(res.nextState.finalStandings?.[0].cardsLeft).toBe(0);
+  });
+});
+
+describe('Pocket animation cleanup & realistic spin regression checks', () => {
+  it('clears pocketAnim after completion and captures balls entering tight Rasson/Diamond mouths', () => {
+    for (const model of ['rasson', 'diamond'] as TableModelId[]) {
+      const pockets = getPockets(model);
+      const cushions = getCushions(model);
+      const tl = pockets.find((p) => p.id === 'TL')!;
+      // Ball heading steadily straight into the tight top-left pocket mouth
+      const target = makeTestBall(3, tl.pos.x + 28, tl.pos.y + 28, -220, -220);
+      const ev = emptyEvents();
+
+      for (let i = 0; i < 40; i++) {
+        stepPhysics([target], pockets, cushions, 1 / 60, ev, undefined, model);
+      }
+
+      expect(target.pocketed).toBe(true);
+      expect(ev.pocketedBallIds).toContain(3);
+      expect(target.pocketAnim).toBeUndefined();
+    }
+  });
+
+  it('prevents thin-cut follow shots from accelerating the cue ball faster than pre-contact speed', () => {
+    const pockets = getPockets();
+    const cushions = getCushions();
+    const initialSpeed = 620;
+    const cue = makeTestBall(0, 360, TABLE_CENTER_Y);
+    // Offset vertically so cue clips the edge of object ball #1 (~60° thin cut)
+    const target = makeTestBall(1, 480, TABLE_CENTER_Y + BALL_RADIUS * 1.65);
+    const ev = emptyEvents();
+
+    applyCueShot(cue, 0, initialSpeed, { x: 0, y: 1 }, 'classic', 'play');
+    let maxPostContactSpeed = 0;
+
+    for (let i = 0; i < 120; i++) {
+      stepPhysics([cue, target], pockets, cushions, 1 / 60, ev);
+      if (ev.firstHitBallId === 1) {
+        const spd = Math.hypot(cue.vel.x, cue.vel.y);
+        if (spd > maxPostContactSpeed) maxPostContactSpeed = spd;
+      }
+    }
+
+    expect(ev.firstHitBallId).toBe(1);
+    expect(maxPostContactSpeed).toBeLessThanOrEqual(initialSpeed + 1);
+  });
+
+  it('caps side-english cushion kick on shallow grazing rail contacts via Coulomb friction', () => {
+    const pockets = getPockets();
+    const cushions = getCushions();
+    // Very shallow upward angle (~5.7°) scraping the top rail: compare full right english vs no spin
+    const angle = (-5.7 * Math.PI) / 180;
+    const speed = 700;
+    const cueSpin = makeTestBall(0, 300, 92);
+    const cueCenter = makeTestBall(0, 300, 92);
+    const evSpin = emptyEvents();
+    const evCenter = emptyEvents();
+
+    applyCueShot(cueSpin, angle, speed, { x: 1, y: 0 }, 'carbon', 'play');
+    applyCueShot(cueCenter, angle, speed, { x: 0, y: 0 }, 'carbon', 'play');
+
+    for (let i = 0; i < 60; i++) {
+      stepPhysics([cueSpin], pockets, cushions, 1 / 60, evSpin);
+      stepPhysics([cueCenter], pockets, cushions, 1 / 60, evCenter);
+      if (cueSpin.vel.y > 0 && cueCenter.vel.y > 0) break;
+    }
+
+    expect(cueSpin.vel.y).toBeGreaterThan(0);
+    expect(cueCenter.vel.y).toBeGreaterThan(0);
+    // Isolated sideways english kick on a shallow graze must stay bounded by Coulomb friction
+    const isolatedKick = cueSpin.vel.x - cueCenter.vel.x;
+    expect(Math.abs(isolatedKick)).toBeLessThan(65);
+  });
+
+  it('allows cheating the pocket softly at pocket speed while rejecting hard blasts on the same line', () => {
+    const model: TableModelId = 'aplus';
+    const pockets = getPockets(model);
+    const cushions = getCushions(model);
+    // Aim off-center onto the top-left knuckle area: drops when rolled softly, rattles out when blasted
+    const runAtSpeed = (speed: number): boolean => {
+      const start = { x: 200, y: 120 };
+      const target = { x: 76, y: 60 };
+      const ang = Math.atan2(target.y - start.y, target.x - start.x);
+      const ball = makeTestBall(
+        2,
+        start.x,
+        start.y,
+        Math.cos(ang) * speed,
+        Math.sin(ang) * speed
+      );
+      const ev = emptyEvents();
+      for (let i = 0; i < 240; i++) {
+        if (stepPhysics([ball], pockets, cushions, 1 / 60, ev, undefined, model)) break;
+      }
+      return ev.pocketedBallIds.includes(2);
+    };
+
+    expect(runAtSpeed(240)).toBe(true);
+    expect(runAtSpeed(780)).toBe(false);
+  });
+
+  it('classifies center, cheat_left, cheat_right, tight_knuckle, and blocked pocket entries accurately', () => {
+    const model: TableModelId = 'aplus';
+    const pockets = getPockets(model);
+    const cushions = getCushions(model);
+    const tc = pockets.find((p) => p.id === 'TC')!;
+    const origin = { x: tc.pos.x, y: 200 };
+
+    const dirCenter = { x: 0, y: -1 };
+    const centerInfo = evaluatePocketCheatEntry(origin, dirCenter, [], pockets, cushions, model);
+    expect(centerInfo?.pocketId).toBe('TC');
+    expect(centerInfo?.zone).toBe('center');
+
+    // Aim left of TC mouth center (from shooter facing up/-Y, left is -X)
+    const dirLeft = { x: -10, y: -140 };
+    const leftInfo = evaluatePocketCheatEntry(origin, dirLeft, [], pockets, cushions, model);
+    expect(leftInfo?.zone).toBe('cheat_left');
+
+    // Aim right of TC mouth center (+X)
+    const dirRight = { x: 10, y: -140 };
+    const rightInfo = evaluatePocketCheatEntry(origin, dirRight, [], pockets, cushions, model);
+    expect(rightInfo?.zone).toBe('cheat_right');
+
+    // Aim close to the side pocket knuckle
+    const dirKnuckle = { x: 17, y: -140 };
+    const knuckleInfo = evaluatePocketCheatEntry(origin, dirKnuckle, [], pockets, cushions, model);
+    expect(knuckleInfo?.zone).toBe('tight_knuckle');
+
+    // Blocked by another ball in front of the pocket
+    const blocker = makeTestBall(9, tc.pos.x, 120);
+    const blockedInfo = evaluatePocketCheatEntry(
+      origin,
+      dirCenter,
+      [blocker],
+      pockets,
+      cushions,
+      model
+    );
+    expect(blockedInfo).toBeNull();
   });
 });

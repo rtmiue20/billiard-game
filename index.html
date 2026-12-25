@@ -10,6 +10,7 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.json" />
     <title>Billiard Pro — 8-Bi, 9-Bi, 10-Bi, Đánh Đền &amp; Lá Bài</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -91,12 +92,8 @@
       </header>
 
       <main class="arena">
-        <div class="table-wrapper">
-          <canvas id="pool-canvas" width="1200" height="660"></canvas>
-        </div>
-
-        <!-- ONLY the 4 essential controls: Bộ cơ, Áp phê, Lực cơ, Chỉnh góc -->
-        <aside class="control-sidebar" aria-label="Bộ cơ, áp phê, thanh lực và chỉnh góc">
+        <!-- Left Sidebar: Bộ cơ & Lực cơ -->
+        <aside class="control-sidebar control-sidebar-left" aria-label="Chọn cơ và thanh lực">
           <div id="cue-bag" class="cue-bag">
             <div class="power-title">Bộ cơ</div>
             <div class="cue-bag-btns">
@@ -115,6 +112,36 @@
             </div>
           </div>
 
+          <div class="power-widget">
+            <div class="power-title">Lực cơ</div>
+            <div id="power-value" class="power-value">0%</div>
+            <div
+              id="power-track"
+              class="power-track"
+              role="slider"
+              aria-label="Kéo để chỉnh lực đánh"
+              aria-orientation="vertical"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+              tabindex="0"
+            >
+              <div class="power-ticks" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <div id="power-fill" class="power-fill"></div>
+              <div id="power-cue-thumb" class="power-thumb"></div>
+            </div>
+            <div class="power-hint">Kéo &amp; thả</div>
+          </div>
+        </aside>
+
+        <div class="table-wrapper">
+          <canvas id="pool-canvas" width="1200" height="660"></canvas>
+        </div>
+
+        <!-- Right Sidebar: Áp phê & Chỉnh góc dọc -->
+        <aside class="control-sidebar control-sidebar-right" aria-label="Áp phê và thanh chỉnh góc dọc">
           <div id="spin-pad" class="spin-widget">
             <div class="power-title">Áp phê</div>
             <div
@@ -138,28 +165,6 @@
             </div>
           </div>
 
-          <div class="power-widget">
-            <div class="power-title">Lực cơ</div>
-            <div id="power-value" class="power-value">0%</div>
-            <div
-              id="power-track"
-              class="power-track"
-              role="slider"
-              aria-label="Kéo để chỉnh lực đánh"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow="0"
-              tabindex="0"
-            >
-              <div class="power-ticks" aria-hidden="true">
-                <span></span><span></span><span></span>
-              </div>
-              <div id="power-fill" class="power-fill"></div>
-              <div id="power-cue-thumb" class="power-thumb"></div>
-            </div>
-            <div class="power-hint">Kéo &amp; thả</div>
-          </div>
-
           <div class="fine-aim">
             <div class="fine-aim-head">
               <span class="fine-aim-label">Chỉnh góc</span>
@@ -170,11 +175,12 @@
               class="fine-aim-slider"
               role="slider"
               tabindex="0"
-              aria-label="Thanh trượt chỉnh góc mịn"
+              aria-label="Thanh trượt chỉnh góc mịn dọc"
+              aria-orientation="vertical"
               aria-valuemin="-180"
               aria-valuemax="180"
               aria-valuenow="0"
-              title="Kéo trái/phải để xoay cơ mịn (giữ Shift siêu mịn)"
+              title="Kéo lên/xuống để xoay cơ mịn (giữ Shift siêu mịn)"
             >
               <div id="fine-aim-ticks" class="fine-aim-ticks" aria-hidden="true"></div>
               <div class="fine-aim-center-mark" aria-hidden="true"></div>
@@ -209,7 +215,7 @@
           <button id="btn-close-spin-popover" class="close-btn" type="button" aria-label="Đóng">×</button>
         </div>
         <div id="spin-cue-info" class="spin-cue-info">
-          Cơ Cổ Điển • Độ bạt: 4.5° (Bạt nhiều)
+          Cơ Cổ Điển • Độ bạt: 2.2° (Bạt nhiều)
         </div>
 
         <div class="big-spin-stage">

@@ -23,6 +23,7 @@ import {
   SLIDE_DRAG,
   STOP_SPEED,
   SUBSTEPS,
+  TABLE_CENTER_X,
   TABLE_MODELS,
 } from './constants';
 import {
@@ -98,7 +99,7 @@ export function computeSquirtAngle(
   const skin = CUE_SKINS[cueSkin] ?? CUE_SKINS.classic;
   const spec = CUE_TYPE_SPECS[cueType];
   const maxRad = (skin.maxDeflectionDeg * spec.deflectionMult * Math.PI) / 180;
-  const powerFactor = 0.5 + 0.5 * clamp(power01, 0, 1);
+  const powerFactor = 0.28 + 0.72 * Math.pow(clamp(power01, 0, 1), 0.85);
   return -clamp(spinX, -1, 1) * maxRad * powerFactor;
 }
 
@@ -131,9 +132,10 @@ export function applyCueShot(
     cueBall.z = 0;
     cueBall.vz = 0;
   }
+  const followFactor = s.y >= 0 ? 1.45 : 1.55;
   cueBall.spinState = {
-    follow: s.y * speed * 0.92 * skin.spinEfficiency,
-    side: s.x * speed * 0.75 * skin.spinEfficiency,
+    follow: s.y * speed * followFactor * skin.spinEfficiency,
+    side: s.x * speed * 0.62 * skin.spinEfficiency,
     followDir: { ...launchDir },
     activeFollow: 0,
     hasHitBall: false,
@@ -178,14 +180,69 @@ export function stepPhysics(
   // Track which ball-cushion pair already bounced during this step to avoid double-counting
   const railHitThisStep = new Set<string>();
 
+  const capturePocketedBall = (ball: Ball): boolean => {
+    if (ball.pocketed) return false;
+    if ((ball.z ?? 0) >= 15) return false;
+    const inThroat =
+      ball.pos.x < FELT_LEFT - 4 ||
+      ball.pos.x > FELT_RIGHT + 4 ||
+      ball.pos.y < FELT_TOP - 4 ||
+      ball.pos.y > FELT_BOTTOM + 4;
+    for (const pocket of pockets) {
+      const d = dist(ball.pos, pocket.pos);
+      if (d < pocket.radius || (inThroat && d < pocket.radius + 5)) {
+        ball.pocketed = true;
+        ball.vel.x = 0;
+        ball.vel.y = 0;
+        ball.z = 0;
+        ball.vz = 0;
+        ball.spinState = undefined;
+        if (ball.isCue) {
+          events.cuePocketed = true;
+        } else {
+          if (ball.isEight) {
+            events.eightPocketId = pocket.id;
+          }
+          if (!events.pocketedByPocket) {
+            events.pocketedByPocket = {};
+          }
+          events.pocketedByPocket[ball.id] = pocket.id;
+          ball.pocketAnim = {
+            pocketPos: { x: pocket.pos.x, y: pocket.pos.y },
+            startPos: { x: ball.pos.x, y: ball.pos.y },
+            progress: 0,
+          };
+          if (!events.pocketedBallIds.includes(ball.id)) {
+            events.pocketedBallIds.push(ball.id);
+          }
+        }
+        callbacks?.onPocket?.(ball);
+        return true;
+      }
+    }
+    return false;
+  };
+
   for (let s = 0; s < SUBSTEPS; s++) {
-    // 1. Integrate positions & decay pre-contact spin slightly
+    // 1. Integrate positions & evolve pre-contact spin on worsted cloth
     for (const ball of balls) {
       if (ball.pocketed) continue;
 
       if (ball.spinState && !ball.spinState.hasHitBall) {
-        ball.spinState.follow *= Math.max(0, 1 - 0.75 * subDt);
-        ball.spinState.side *= Math.max(0, 1 - 0.4 * subDt);
+        if ((ball.z ?? 0) <= 2) {
+          const speedNow = Math.hypot(ball.vel.x, ball.vel.y);
+          if (speedNow > 1) {
+            const naturalRoll = speedNow;
+            const diffRoll = naturalRoll - ball.spinState.follow;
+            const maxStep = SLIDE_DECEL * 1.55 * frictionMult * subDt;
+            if (Math.abs(diffRoll) <= maxStep) {
+              ball.spinState.follow = naturalRoll;
+            } else {
+              ball.spinState.follow += Math.sign(diffRoll) * maxStep;
+            }
+          }
+          ball.spinState.side *= Math.max(0, 1 - 0.28 * frictionMult * subDt);
+        }
       }
 
       // 1b. 3D parabolic jump height integration
@@ -208,6 +265,29 @@ export function stepPhysics(
         }
       }
 
+      // Subtle slate-lip gravity roll-in for grounded balls balanced right on pocket edge
+      if ((ball.z ?? 0) < 4) {
+        for (const pocket of pockets) {
+          const isSide = pocket.id === 'TC' || pocket.id === 'BC';
+          if (isSide) {
+            if (Math.abs(ball.pos.x - TABLE_CENTER_X) >= tableSpec.sideJaw) continue;
+            const pastRailEdge =
+              pocket.id === 'TC'
+                ? ball.pos.y < FELT_TOP + BALL_RADIUS - 0.8
+                : ball.pos.y > FELT_BOTTOM - BALL_RADIUS + 0.8;
+            if (!pastRailEdge) continue;
+          }
+          const dx = pocket.pos.x - ball.pos.x;
+          const dy = pocket.pos.y - ball.pos.y;
+          const d = Math.hypot(dx, dy);
+          const maxLipDist = pocket.radius + (isSide ? 5.0 : 5.2);
+          if (d >= pocket.radius && d < maxLipDist && d > 1e-4) {
+            ball.vel.x += (dx / d) * 270 * subDt;
+            ball.vel.y += (dy / d) * 270 * subDt;
+          }
+        }
+      }
+
       const speed = Math.hypot(ball.vel.x, ball.vel.y);
       if (speed > 0) {
         // Subtle pre-contact cloth swerve back toward the English side on grounded slower shots
@@ -224,7 +304,7 @@ export function stepPhysics(
           const rightY = velDirX;
           const swerveAccel =
             ball.spinState.side *
-            0.045 *
+            0.025 *
             clamp(1 - speed / (MAX_SHOT_SPEED * 1.15), 0.15, 0.85);
           ball.vel.x += rightX * swerveAccel * subDt;
           ball.vel.y += rightY * swerveAccel * subDt;
@@ -265,39 +345,7 @@ export function stepPhysics(
 
     // 2. Pocket capture check (airborne balls clear pockets)
     for (const ball of balls) {
-      if (ball.pocketed) continue;
-      if ((ball.z ?? 0) >= 15) continue;
-      for (const pocket of pockets) {
-        if (dist(ball.pos, pocket.pos) < pocket.radius - 1) {
-          ball.pocketed = true;
-          ball.vel.x = 0;
-          ball.vel.y = 0;
-          ball.z = 0;
-          ball.vz = 0;
-          ball.spinState = undefined;
-          if (ball.isCue) {
-            events.cuePocketed = true;
-          } else {
-            if (ball.isEight) {
-              events.eightPocketId = pocket.id;
-            }
-            if (!events.pocketedByPocket) {
-              events.pocketedByPocket = {};
-            }
-            events.pocketedByPocket[ball.id] = pocket.id;
-            ball.pocketAnim = {
-              pocketPos: { x: pocket.pos.x, y: pocket.pos.y },
-              startPos: { x: ball.pos.x, y: ball.pos.y },
-              progress: 0,
-            };
-            if (!events.pocketedBallIds.includes(ball.id)) {
-              events.pocketedBallIds.push(ball.id);
-            }
-          }
-          callbacks?.onPocket?.(ball);
-          break;
-        }
-      }
+      capturePocketedBall(ball);
     }
 
     // 3. Cushion collisions & off-table jump foul check
@@ -349,18 +397,71 @@ export function stepPhysics(
 
           const vn = dot(ball.vel, n);
           if (vn < 0) {
+            const preSpeed = Math.hypot(ball.vel.x, ball.vel.y);
+            const impactSpeed = -vn;
+            const isKnuckle =
+              !seg.isJaw &&
+              (dist(closest, seg.a) < 4.0 || dist(closest, seg.b) < 4.0);
+            const isPocketMouth = Boolean(seg.isJaw || isKnuckle);
+
+            // Soft neoprene facing absorbs soft/medium pocket-speed hits & stiffens on hard blasts
+            const speedFactor = clamp((impactSpeed - 110) / 340, 0, 1);
+            const effectiveRestitution = isPocketMouth
+              ? cushionRestitution * (0.44 + 0.36 * speedFactor)
+              : cushionRestitution;
+
+            let nearestPocket: Pocket | null = null;
+            let toPocket: Vec2 = { x: 0, y: 0 };
+            let movingIntoPocket = false;
+            if (isPocketMouth && pockets.length > 0) {
+              let bestD = Infinity;
+              for (const p of pockets) {
+                const pd = dist(ball.pos, p.pos);
+                if (pd < bestD) {
+                  bestD = pd;
+                  nearestPocket = p;
+                }
+              }
+              if (nearestPocket) {
+                toPocket = norm(sub(nearestPocket.pos, ball.pos));
+                movingIntoPocket = dot(ball.vel, toPocket) > 0;
+              }
+            }
+
+            const tangentialDamp =
+              isPocketMouth && movingIntoPocket ? 0.988 : CUSHION_TANGENTIAL_DAMP;
+
             const vtVec = sub(ball.vel, scale(n, vn));
             let newVel = add(
-              scale(vtVec, CUSHION_TANGENTIAL_DAMP),
-              scale(n, -vn * cushionRestitution)
+              scale(vtVec, tangentialDamp),
+              scale(n, -vn * effectiveRestitution)
             );
+
+            // Rounded cloth-wrapped knuckle forgiveness ONLY at soft pocket speed (< 350 px/s)
+            if (
+              isPocketMouth &&
+              movingIntoPocket &&
+              preSpeed < 350 &&
+              dot(n, toPocket) > -0.68
+            ) {
+              const funnelFactor = 1 - preSpeed / 350;
+              const funnelMag = 0.22 * funnelFactor * Math.min(preSpeed, 240);
+              newVel = add(newVel, scale(toPocket, funnelMag));
+              const newSpd = Math.hypot(newVel.x, newVel.y);
+              if (newSpd > preSpeed && newSpd > 1e-4) {
+                newVel = scale(newVel, preSpeed / newSpd);
+              }
+            }
 
             if (ball.spinState && Math.abs(ball.spinState.side) > 3) {
               const rightTangent = { x: n.y, y: -n.x };
-              const sideBoost =
-                ball.spinState.side * 0.42 * clamp(-vn / 360, 0.28, 1.15);
+              const rawKick =
+                ball.spinState.side * 0.36 * clamp(-vn / 420, 0.06, 1.0);
+              const maxFrictionKick =
+                Math.abs(vn) * (1 + effectiveRestitution) * 0.38;
+              const sideBoost = clamp(rawKick, -maxFrictionKick, maxFrictionKick);
               newVel = add(newVel, scale(rightTangent, sideBoost));
-              ball.spinState.side *= 0.42;
+              ball.spinState.side *= 0.48;
             }
 
             if (ball.spinState && !ball.spinState.hasHitBall) {
@@ -368,7 +469,7 @@ export function stepPhysics(
               ball.spinState.followDir = norm(
                 sub(ball.spinState.followDir, scale(n, 2 * fn))
               );
-              ball.spinState.follow *= 0.55;
+              ball.spinState.follow *= 0.6;
             }
 
             ball.vel.x = newVel.x;
@@ -377,7 +478,6 @@ export function stepPhysics(
               ball.vz = Math.min(ball.vz ?? 0, 0) * 0.3;
             }
 
-            const impactSpeed = -vn;
             if (events.firstHitBallId !== null && impactSpeed > 15) {
               const key = `${ball.id}:${seg.id}`;
               if (!railHitThisStep.has(key)) {
@@ -391,6 +491,9 @@ export function stepPhysics(
           }
         }
       }
+
+      // Check pocket capture immediately after jaw collision BEFORE outer safety clamp
+      if (capturePocketedBall(ball)) continue;
 
       // Safety outer clamp for grounded/low balls
       if (ball.pos.x < OUTER_CLAMP_LEFT) {
@@ -407,6 +510,9 @@ export function stepPhysics(
         ball.pos.y = OUTER_CLAMP_BOTTOM;
         ball.vel.y = -Math.abs(ball.vel.y) * cushionRestitution;
       }
+
+      // Re-check capture after outer clamp so a ball cannot bounce out of a pocket mouth
+      capturePocketedBall(ball);
     }
 
     // 4. 3D Sphere-to-sphere ball collisions (airborne cue hops cleanly over blockers)
@@ -464,17 +570,27 @@ export function stepPhysics(
               const contactNormalFromCue = cue === b1 ? n : scale(n, -1);
 
               cue.spinState.hasHitBall = true;
-              cue.spinState.activeFollow = cue.spinState.follow;
+              const vPostAlong = dot(cue.vel, cue.spinState.followDir);
+              const rawActiveFollow = 0.33 * (cue.spinState.follow - vPostAlong);
+              cue.spinState.activeFollow =
+                Math.abs(rawActiveFollow) < 6 ? 0 : rawActiveFollow;
               cue.spinState.follow = 0;
 
               const tangent = {
                 x: -contactNormalFromCue.y,
                 y: contactNormalFromCue.x,
               };
-              const throwMag = -cue.spinState.side * 0.03;
+              const relSpeed = Math.max(1, len(relVel));
+              const contactFullness = clamp(-vn / relSpeed, 0.15, 1);
+              const maxThrow = Math.abs(vn) * 0.06;
+              const throwMag = clamp(
+                -cue.spinState.side * 0.022 * contactFullness,
+                -maxThrow,
+                maxThrow
+              );
               other.vel.x += tangent.x * throwMag;
               other.vel.y += tangent.y * throwMag;
-              cue.spinState.side *= 0.65;
+              cue.spinState.side *= 0.72;
             }
 
             const impactSpeed = -vn * cosElev;
@@ -508,7 +624,8 @@ export function stepPhysics(
         ball.spinState.hasHitBall &&
         Math.abs(ball.spinState.activeFollow) > 1.5
       ) {
-        const transfer = ball.spinState.activeFollow * Math.min(1, 12 * subDt);
+        const transfer =
+          ball.spinState.activeFollow * Math.min(1, 10 * frictionMult * subDt);
         ball.vel.x += ball.spinState.followDir.x * transfer;
         ball.vel.y += ball.spinState.followDir.y * transfer;
         ball.spinState.activeFollow -= transfer;
@@ -555,6 +672,9 @@ export function stepPhysics(
         0,
         clampedDt
       );
+      if (ball.pocketAnim.progress >= 1) {
+        ball.pocketAnim = undefined;
+      }
     }
   }
 
@@ -694,23 +814,28 @@ export function computeAimRay(
     const vTan = sub(dir, scale(targetDir, vn));
     const cueDeflectDir = lenSq(vTan) > 1e-4 ? norm(vTan) : null;
 
-    // Predicted curved follow/draw path
+    // Predicted curved follow/draw path matching rigid-body (follow - vPostAlong) delta
     const cueCurvePoints: Vec2[] = [];
     if (Math.abs(spin.y) > 0.04) {
-      const vSpin = scale(dir, spin.y * 0.85);
-      for (let i = 0; i <= 6; i++) {
-        const t = i / 6;
-        const px = clamp(
-          ghostPos.x + vTan.x * (72 * t) + vSpin.x * (85 * t * t),
-          FELT_LEFT + BALL_RADIUS,
-          FELT_RIGHT - BALL_RADIUS
-        );
-        const py = clamp(
-          ghostPos.y + vTan.y * (72 * t) + vSpin.y * (85 * t * t),
-          FELT_TOP + BALL_RADIUS,
-          FELT_BOTTOM - BALL_RADIUS
-        );
-        cueCurvePoints.push({ x: px, y: py });
+      const vPostAlong = Math.max(0, 1 - vn * vn);
+      const spinTarget = spin.y * (spin.y >= 0 ? 1.45 : 1.55);
+      const followDelta = 0.33 * (spinTarget - vPostAlong);
+      const vSpin = scale(dir, followDelta);
+      if (Math.abs(followDelta) > 0.04) {
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          const px = clamp(
+            ghostPos.x + vTan.x * (72 * t) + vSpin.x * (120 * t * t),
+            FELT_LEFT + BALL_RADIUS,
+            FELT_RIGHT - BALL_RADIUS
+          );
+          const py = clamp(
+            ghostPos.y + vTan.y * (72 * t) + vSpin.y * (120 * t * t),
+            FELT_TOP + BALL_RADIUS,
+            FELT_BOTTOM - BALL_RADIUS
+          );
+          cueCurvePoints.push({ x: px, y: py });
+        }
       }
     }
 
@@ -732,7 +857,7 @@ export function computeAimRay(
     const dn = dot(dir, bestRailNormal);
     const reflected = sub(dir, scale(bestRailNormal, 2 * dn));
     const rightTangent = { x: bestRailNormal.y, y: -bestRailNormal.x };
-    const englishDir = norm(add(reflected, scale(rightTangent, spin.x * 0.38)));
+    const englishDir = norm(add(reflected, scale(rightTangent, spin.x * 0.26)));
     const endPt = {
       x: clamp(
         ghostPos.x + englishDir.x * 95,
@@ -764,6 +889,160 @@ export interface JumpPreviewResult {
   landsOffTable: boolean;
   clearsObstacle: boolean;
   postLandingGhost: AimRayResult;
+}
+
+export interface PocketCheatInfo {
+  pocketId: Pocket['id'];
+  jawLeft: Vec2;
+  jawRight: Vec2;
+  entryPoint: Vec2;
+  cheatRatio: number; // -1..+1 relative to shooter's left/right along targetDir (0 = dead center)
+  zone: 'center' | 'cheat_left' | 'cheat_right' | 'tight_knuckle';
+}
+
+function raySegmentIntersect(
+  origin: Vec2,
+  dir: Vec2,
+  a: Vec2,
+  b: Vec2
+): { t: number; point: Vec2 } | null {
+  const seg = sub(b, a);
+  const denom = dir.x * seg.y - dir.y * seg.x;
+  if (Math.abs(denom) < 1e-6) return null;
+  const ao = sub(a, origin);
+  const t = (ao.x * seg.y - ao.y * seg.x) / denom;
+  const u = (ao.x * dir.y - ao.y * dir.x) / denom;
+  if (t > 1e-4 && u >= -0.35 && u <= 1.35) {
+    return { t, point: add(origin, scale(dir, t)) };
+  }
+  return null;
+}
+
+export function evaluatePocketCheatEntry(
+  ballPos: Vec2,
+  rawTargetDir: Vec2,
+  balls: Ball[],
+  pockets: Pocket[],
+  cushions: CushionSegment[],
+  tableModel: TableModelId = 'aplus',
+  excludeBallId?: number
+): PocketCheatInfo | null {
+  const targetDir = norm(rawTargetDir);
+  if (lenSq(targetDir) < 1e-8) return null;
+
+  const spec = TABLE_MODELS[tableModel] ?? TABLE_MODELS.aplus;
+  const cj = spec.cornerJaw;
+  const sj = spec.sideJaw;
+
+  const mouths: Record<Pocket['id'], [Vec2, Vec2]> = {
+    TL: [
+      { x: FELT_LEFT, y: FELT_TOP + cj },
+      { x: FELT_LEFT + cj, y: FELT_TOP },
+    ],
+    TC: [
+      { x: TABLE_CENTER_X - sj, y: FELT_TOP },
+      { x: TABLE_CENTER_X + sj, y: FELT_TOP },
+    ],
+    TR: [
+      { x: FELT_RIGHT - cj, y: FELT_TOP },
+      { x: FELT_RIGHT, y: FELT_TOP + cj },
+    ],
+    BL: [
+      { x: FELT_LEFT, y: FELT_BOTTOM - cj },
+      { x: FELT_LEFT + cj, y: FELT_BOTTOM },
+    ],
+    BC: [
+      { x: TABLE_CENTER_X - sj, y: FELT_BOTTOM },
+      { x: TABLE_CENTER_X + sj, y: FELT_BOTTOM },
+    ],
+    BR: [
+      { x: FELT_RIGHT - cj, y: FELT_BOTTOM },
+      { x: FELT_RIGHT, y: FELT_BOTTOM - cj },
+    ],
+  };
+
+  let best: { t: number; info: PocketCheatInfo } | null = null;
+
+  for (const pocket of pockets) {
+    const pair = mouths[pocket.id];
+    if (!pair) continue;
+    const [rawA, rawB] = pair;
+    // Skip pockets facing away from the object ball travel direction
+    const toPocket = sub(pocket.pos, ballPos);
+    if (dot(targetDir, toPocket) <= 0) continue;
+
+    const hit = raySegmentIntersect(ballPos, targetDir, rawA, rawB);
+    if (!hit) continue;
+
+    // Order left/right from the shooter's viewpoint looking along targetDir
+    // In screen coords (Y down), cross(dir, v) < 0 is LEFT and > 0 is RIGHT
+    const crossA =
+      targetDir.x * (rawA.y - hit.point.y) - targetDir.y * (rawA.x - hit.point.x);
+    const crossB =
+      targetDir.x * (rawB.y - hit.point.y) - targetDir.y * (rawB.x - hit.point.x);
+    const jawLeft = crossA <= crossB ? rawA : rawB;
+    const jawRight = crossA <= crossB ? rawB : rawA;
+
+    const mouthVec = sub(jawRight, jawLeft);
+    const mouthWidth = len(mouthVec);
+    if (mouthWidth < 1e-4) continue;
+    const mouthCenter = scale(add(jawLeft, jawRight), 0.5);
+    const mouthAxis = scale(mouthVec, 1 / mouthWidth);
+    const signedOffset = dot(sub(hit.point, mouthCenter), mouthAxis);
+    const usableHalf = Math.max(4, mouthWidth * 0.5 - BALL_RADIUS);
+    const cheatRatio = signedOffset / usableHalf;
+
+    if (Math.abs(cheatRatio) > 1.3) continue;
+
+    // Ensure no other unpocketed ball blocks the path before entering the mouth
+    let blocked = false;
+    for (const b of balls) {
+      if (b.pocketed || b.id === excludeBallId || b.isCue) continue;
+      const tb = rayCircleIntersect(ballPos, targetDir, b.pos, BALL_RADIUS * 2 - 1);
+      if (tb !== null && tb < hit.t) {
+        blocked = true;
+        break;
+      }
+    }
+    if (blocked) continue;
+
+    // Ensure no straight mid-rail cushion blocks the ray significantly before the mouth
+    for (const seg of cushions) {
+      if (seg.isJaw) continue;
+      const res = rayCapsuleSegmentDistance(ballPos, targetDir, seg, BALL_RADIUS - 0.5, hit.t - 3);
+      if (res && res.t < hit.t - 3) {
+        const nearEnd =
+          dist(add(ballPos, scale(targetDir, res.t)), seg.a) < BALL_RADIUS + 4 ||
+          dist(add(ballPos, scale(targetDir, res.t)), seg.b) < BALL_RADIUS + 4;
+        if (!nearEnd) {
+          blocked = true;
+          break;
+        }
+      }
+    }
+    if (blocked) continue;
+
+    let zone: PocketCheatInfo['zone'];
+    if (Math.abs(cheatRatio) <= 0.32) zone = 'center';
+    else if (Math.abs(cheatRatio) <= 0.94) zone = cheatRatio < 0 ? 'cheat_left' : 'cheat_right';
+    else zone = 'tight_knuckle';
+
+    if (!best || hit.t < best.t) {
+      best = {
+        t: hit.t,
+        info: {
+          pocketId: pocket.id,
+          jawLeft,
+          jawRight,
+          entryPoint: hit.point,
+          cheatRatio,
+          zone,
+        },
+      };
+    }
+  }
+
+  return best ? best.info : null;
 }
 
 export function computeJumpPreview(

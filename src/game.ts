@@ -28,6 +28,7 @@ import {
   len,
   norm,
   normalizeAngle,
+  rotateQuatByAngularVel,
   scale,
   sub,
 } from './math';
@@ -1148,6 +1149,13 @@ export class PoolGame {
     const cueBall = this.getCueBall();
     if (!cueBall || cueBall.pocketed) return;
 
+    // Ensure no previously pocketed ball keeps a stale drop animation into the new shot
+    for (const ball of this.balls) {
+      if (ball.pocketed && ball.pocketAnim) {
+        ball.pocketAnim = undefined;
+      }
+    }
+
     const shooterSkin =
       this.state.players[this.state.currentPlayer]?.cueSkin ?? this.localCueSkin;
     const activeType = this.shotCueTypeSnapshot;
@@ -1191,6 +1199,24 @@ export class PoolGame {
       t.progress += dt * 0.85;
     }
     this.floatingTexts = this.floatingTexts.filter((t) => t.progress < 1);
+
+    // Finish pocket drop animations even after SIMULATING exits to AIMING
+    if (this.state.phase !== 'SIMULATING') {
+      for (const ball of this.balls) {
+        if (!ball.pocketed || !ball.pocketAnim) continue;
+        ball.pocketAnim.progress = Math.min(1, ball.pocketAnim.progress + dt * 4.8);
+        ball.quat = rotateQuatByAngularVel(
+          ball.quat ?? [1, 0, 0, 0],
+          Math.sin(ball.rollAngle) * 7,
+          Math.cos(ball.rollAngle) * 7,
+          0,
+          dt
+        );
+        if (ball.pocketAnim.progress >= 1) {
+          ball.pocketAnim = undefined;
+        }
+      }
+    }
   }
 
   private spawnPocketFx(ball: Ball): void {
@@ -1462,10 +1488,17 @@ export class PoolGame {
           false
         );
         cue.pocketed = false;
+        cue.pocketAnim = undefined;
         cue.pos.x = spot.x;
         cue.pos.y = spot.y;
         cue.vel.x = 0;
         cue.vel.y = 0;
+      }
+    }
+
+    for (const ball of this.balls) {
+      if (ball.pocketed && ball.pocketAnim && ball.pocketAnim.progress >= 1) {
+        ball.pocketAnim = undefined;
       }
     }
 

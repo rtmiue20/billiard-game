@@ -1,0 +1,9 @@
+{
+  "name": "Billiard Pro — 8-Bi, 9-Bi, 10-Bi",
+  "short_name": "Billiard Pro",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#070d0b",
+  "theme_color": "#070d0b"
+}
